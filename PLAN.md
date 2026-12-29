@@ -113,15 +113,14 @@ PDF Editor/
 │   │   ├── content_filter.py  # precise glyph/image/path removal via MuPDF's filter
 │   │   ├── text_edit.py       # in-place text replacement              (Phase 5)
 │   │   ├── fonts.py           # embedded fonts, glyph coverage, fallback (Phase 5)
-│   │   ├── watermarks.py      # detection strategies + removal         (Phase 4)
-│   │   └── content_stream.py  # pikepdf operator-level editing, only if (Phase 4)
-│   │                          #   the content filter can't do the job
+│   │   ├── watermarks.py      # watermark detectors, removal, previews
+│   │   └── content_stream.py  # pikepdf operator editing: marked content, Do
 │   └── ui/
 │       ├── main_window.py
 │       ├── page_view.py       # QGraphicsView canvas, zoom, selection overlays
 │       ├── thumbnails.py      # sidebar with drag & drop reordering
 │       ├── text_overlay.py    # inline editor positioned over the PDF text
-│       └── dialogs/           # watermark review, password, preferences
+│       └── dialogs/           # watermarks.py (review dialog); later: preferences
 └── tests/
     ├── fixtures/make_fixtures.py   # generates test PDFs programmatically
     └── test_*.py
@@ -220,28 +219,43 @@ key, and drag-and-drop reordering.
 font), edit the block in a multi-line editor, re-wrap with `page.insert_htmlbox` or our
 own line breaker using the font's glyph widths.
 
-### 4.6 Watermark detection and removal
-`watermarks.py` runs several detectors and shows the results in a **review dialog** with
-thumbnails and before/after previews. Nothing is removed until the user confirms.
+### 4.6 Watermark detection and removal (`watermarks.py`)
+Tools ▸ Remove Watermarks (Ctrl+Shift+W) scans the document (progress bar, cancellable) and
+opens a **review dialog**: a list of candidates with checkboxes and reasons, plus a
+before/after preview of the first affected page with the watermark outlined. Nothing is
+removed until the user confirms; removal is one undo step.
 
-| Kind | Detection | Removal |
-|------|-----------|---------|
-| Watermark/Stamp annotations | `page.annots()` of type Watermark, Stamp, or FreeText repeated on many pages | `page.delete_annot` |
-| Tagged artifacts | Content-stream marked content `/Artifact <</Subtype /Watermark>>` (pikepdf) | Drop the `BDC … EMC` block from the stream |
-| Optional content (layers) | OCGs named like "Watermark" | Remove the layer's content, or just turn it off |
-| Shared Form XObject | Same XObject drawn on ≥ 50% of pages, often semi-transparent or rotated | Remove its contents per page with the content filter, or its `Do` operator |
-| Repeated text | Same string at roughly the same position on ≥ 50% of pages, often large/rotated/light | Delete everywhere (§4.3) |
-| Repeated image | Same image xref at the same bbox on many pages | Delete everywhere (§4.3) |
-| Pixels inside a scanned image | — | **Not supported** (would need image inpainting) |
+"On many pages" means at least half the pages and at least 2.
 
-Manual fallback (already built in Phase 3): select any object, then Delete on All Pages.
+| Kind | Detection | Ticked by default | Removal |
+|------|-----------|-------------------|---------|
+| Annotations | Watermark-type; Stamp or FreeText repeated on many pages | Watermark-type and repeated stamps; text boxes unticked | `page.delete_annot` |
+| Tagged artifacts | Marked content `/Artifact` with `/Subtype /Watermark`, inline or via a named `/Properties` resource | Yes | Drop the `BDC … EMC` block |
+| Layers | OCGs named like watermark / draft / confidential / sample / copy / stamp | Yes | Drop the layer's `/OC` blocks and `Do`s of XObjects with that `/OC` |
+| Shared Form XObject | The same form reachable on many pages (outermost shared one reported) | If rotated or semi-transparent inside | Drop page-level `Do`s that only invoke it (through per-page wrapper forms) |
+| Repeated text | Same string within 2 pt on many pages | If rotated, large (≥ 30 pt and ≥ 1.8× median), light or transparent; plain header/footer (top/bottom 8%) unticked | Content filter (§4.3) |
+| Rotated + large text | On any page, also single-page documents | Yes | Content filter |
+| Repeated image | Same xref at the same place on many pages | If transparent, or large (≥ 25%) and centred; logos unticked | Content filter |
+| Pixels inside a scanned image | — | — | **Not supported** (would need image inpainting) |
 
-Where the content filter can't express a removal (for example a whole `BDC … EMC` marked
-content block), use content-stream editing (`content_stream.py`): parse the page's
-contents with pikepdf (`parse_content_stream`), drop operators, `unparse_content_stream`,
-and write the result back with PyMuPDF (new contents stream, then
-`page.clean_contents(sanitize=True)` to drop unused resources). Undo works through the same
-snapshots as every other edit (see §3).
+Text and images that a structural candidate removes anyway (letters inside a watermark
+layer or form) are not listed twice: each content candidate is checked against a scratch
+copy with the structural removals applied. Previews also use a scratch copy, so the real
+document is never touched until the user confirms.
+
+Manual fallback (built in Phase 3): select any object, then Edit ▸ Delete on All Pages.
+
+**Content-stream editing** (`content_stream.py`) handles what the content filter can't see:
+marked-content blocks and XObject invocations. Page contents are parsed with pikepdf
+(`parse_content_stream`); inside a removed range painting is dropped but graphics-state
+operators (`q`/`Q`, `cm`, colours, text state outside text objects) are kept, so content
+after the range is drawn exactly as before. The result is written back with PyMuPDF (new
+contents stream, then `page.clean_contents(sanitize=True)` to drop unused resources).
+
+**Known limitations:**
+- After removing layer content, the empty layer stays listed in `/OCProperties`.
+- A shared form drawn from inside other content (not via a pure wrapper) is left in place,
+  and the report says on which pages.
 
 ## 5. Phases and acceptance criteria
 
@@ -267,10 +281,12 @@ snapshots as every other edit (see §3).
 - The Delete key depends on focus: selected objects in the page view, pages in the
   thumbnails.
 
-### Phase 4 — Watermarks (G4)
+### Phase 4 — Watermarks (G4) ✔ done
 - All detectors in §4.6; review dialog with preview; manual "delete everywhere".
 - ✅ Every watermark fixture is detected and removed with no collateral damage
   (render comparison of non-watermark regions).
+- After removal, every page matches a clean copy to within 0.05% of pixels; clean
+  fixtures produce no ticked candidates.
 
 ### Phase 5 — In-place text editing (G5)
 - Inline editor, font reuse/fallback, fit options, warnings for unsupported fonts.
@@ -299,7 +315,7 @@ snapshots as every other edit (see §3).
 | Deleting removes overlapping content | Collateral damage | Content filter matches glyph origins / exact boxes; roll back if a target isn't found; tests with overlapping fixtures |
 | Content filter uses PyMuPDF internals (`_make_PdfFilterOptions`, `_as_pdf_page`) | Breakage on PyMuPDF upgrades | Isolated in `content_filter.py`; covered by tests |
 | Delete everywhere on large documents | Slow (≈6 s for text on 500 pages) | Busy cursor; add progress feedback if needed |
-| Watermark heuristics: false positives | Real content removed | Mandatory review dialog with preview; undo |
+| Watermark heuristics: false positives | Real content removed | Review dialog with before/after preview; uncertain items unticked; undo |
 | Mixing fitz and pikepdf (round-trips) | Slow on large files | Round-trip only for content-stream ops |
 | Snapshot undo memory on huge files | High RAM use | 1 GB budget, oldest steps dropped first |
 | PyMuPDF API changes between versions | Breakage | Pin a minimum version; wrap PyMuPDF calls inside `core/` |
