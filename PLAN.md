@@ -13,7 +13,7 @@ covering only the editing features that matter for this project.
 | G4 | Detect and remove watermarks | Must |
 | G5 | Edit existing text in place: words and single lines | Must |
 | G6 | Select and delete vector graphics and text blocks | Should |
-| G7 | Multi-line / paragraph editing with re-wrap | Could (later) |
+| G7 | Multi-line / paragraph editing with re-wrap | Could |
 | G8 | Undo/redo for every operation; Save / Save As | Must |
 | G9 | Move selected objects (mouse, arrow keys); cut / copy / paste them | Should |
 
@@ -115,6 +115,7 @@ PDF Editor/
 │   │   ├── objects.py         # page objects, hit-testing, delete / delete everywhere
 │   │   ├── content_filter.py  # precise glyph/image/path removal via MuPDF's filter
 │   │   ├── text_edit.py       # in-place line editing: layout, rewrite, verify
+│   │   ├── paragraph.py       # paragraph detection, re-wrapping, rewrite
 │   │   ├── fonts.py           # font encoders, glyph coverage, fallback fonts
 │   │   ├── watermarks.py      # watermark detectors, removal, previews
 │   │   ├── placement.py       # move / cut / copy / paste objects, move previews
@@ -125,7 +126,7 @@ PDF Editor/
 │       ├── main_window.py
 │       ├── page_view.py       # QGraphicsView canvas, zoom, selection overlays
 │       ├── thumbnails.py      # sidebar with drag & drop reordering
-│       ├── text_overlay.py    # inline editor positioned over the PDF text
+│       ├── text_overlay.py    # inline line / paragraph editors over the PDF text
 │       ├── preferences.py     # Preferences (QSettings) and its dialog
 │       ├── shortcuts.py       # shortcut overrides, conflicts, shortcuts dialog
 │       ├── errors.py          # log file, error dialog, crash detection
@@ -256,8 +257,55 @@ characters MuPDF reports as unknown.
   the rest of the line by up to ~0.25 pt.
 - Substituted characters depend on installed fonts.
 
-**Later (G7) — paragraph editing:** group lines into blocks (shared left edge, line pitch,
-font), edit the block in a multi-line editor, re-wrap using the font's glyph widths.
+**Paragraph editing (G7, `paragraph.py`):** Edit ▸ Edit Paragraph (Shift+F2, or
+Ctrl+double-click) opens a multi-line editor (`ParagraphOverlay`, a plain-text
+QTextEdit) over the paragraph. It wraps at the paragraph's width, with the same
+alignment, first-line indent and fixed line height (QPlainTextEdit ignores those). Enter
+starts a new paragraph; Ctrl+Enter or a click elsewhere applies; Esc cancels. The label
+shows the font and any change in the line count. Each edit is one undo step, "Edit
+paragraph".
+1. **Finding the paragraph** works on cheap line geometry from one `rawdict` extraction.
+   From the chosen line, neighbours above and below join while they:
+   - run in the same direction, with sizes within 15%;
+   - sit one line pitch apart (0.9–2.2 font sizes, and within 15% of the pitch so far);
+   - overlap along the line;
+   - share the left edge (the first line may be indented up to 6 em), the right edge
+     (all but the last line) or the centre.
+
+   A line that ends early, with room for the next line's first word, ends a paragraph.
+   Alignment: left edges plus right edges with stretched word spacing means justified;
+   otherwise left, then centred, then right.
+2. **The text** is the lines joined by spaces. A word broken across lines with a
+   hyphen ("sen-" / "tences") becomes one word again; other hyphens at a line end are
+   kept, with no space.
+3. **Styles:** a character-level diff (`difflib`) of the old and new text gives each
+   character the style of the glyph it came from; inserted characters take the style of
+   the text before them.
+4. **Wrapping:**
+   - It is greedy, using the font's widths plus the measured spacing (as in line
+     editing), and breaks after spaces and hyphens.
+   - Lines keep their old baselines and starts; extra lines continue at the pitch.
+   - Justified lines get the remaining space spread over their spaces; the last line of
+     each paragraph keeps natural spacing.
+   - Centred and right-aligned lines are placed against the centre or the right edge.
+5. **Writing:**
+   - Lines whose glyphs come out exactly as before stay in the page untouched.
+   - The others are removed (content filter, by origin) and written in one block where
+     the first one was. This uses line editing's writer and per-character font fallback.
+   - Each written line is read back and verified, as in line editing.
+6. **Width:** a PDF doesn't record a paragraph's width, so it is the longest line. The
+   width of each paragraph we wrap is stored on the page (`/PDFEditorParagraphs`, a JSON
+   string: anchor point, direction, width), so a later edit keeps it even when the
+   longest line got shorter. This isn't done for centred text.
+
+**Known limitations (paragraphs):**
+- A paragraph that grows adds lines below and may overlap what follows; nothing is
+  pushed down.
+- The editor shows the paragraph in its first style while typing.
+- Shrink/Condense to Fit apply to single lines only.
+- Detection relies on regular geometry: lists, drop caps, text in columns with no gap,
+  or a paragraph whose last line happens to be full may group wrongly. The editor then
+  shows other lines too, and Esc leaves everything as it was.
 
 ### 4.6 Watermark detection and removal (`watermarks.py`)
 Tools ▸ Remove Watermarks (Ctrl+Shift+W) scans the document (progress bar, cancellable) and
@@ -452,7 +500,15 @@ conflict: shown in red, OK disabled.
   Twelve repeated moves leave one form. Moved and pasted objects can be edited, moved and
   deleted. Saved files pass `qpdf --check`, and images are not duplicated.
 
-### Phase 7 (optional) — Paragraph editing (G7)
+### Phase 7 — Paragraph editing (G7) ✔ done
+- Paragraph detection, multi-line editor, re-wrap with the font's glyph widths, keeping
+  alignment, indent, line pitch and per-character styles. See §4.5.
+- ✅ Left, justified, centred and separate-but-touching paragraphs are found from any of
+  their lines. Edit-and-revert renders pixel-identically on four cases, and lines before
+  a change stay untouched. Bold words keep their font as they move between lines;
+  justified lines reach the margin again; hard line breaks start new indented paragraphs.
+  Words hyphenated across lines are joined. Saved files pass `qpdf --check`. Also tried on
+  LibreOffice output (justified, bold and italic words) and on groff output.
 
 ## 6. Testing strategy
 - **Unit tests** on `core/` against generated fixtures, with no GUI.
