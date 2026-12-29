@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QMimeData, QSettings, Qt
-from PySide6.QtGui import QAction, QDragEnterEvent, QDropEvent, QIcon, QKeySequence
+from PySide6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QComboBox, QFileDialog, QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
     QSpinBox, QSplitter, QStackedWidget,
 )
 
-from pdfeditor.core.session import DocumentError, DocumentSession, PasswordRequired
+from pdfeditor.core import pages
+from pdfeditor.core.pages import PageError
+from pdfeditor.core.session import DocumentError, DocumentSession, PasswordRequired, SaveError
 from pdfeditor.ui.page_view import FitMode, PageView
 from pdfeditor.ui.thumbnails import ThumbnailPanel
 
@@ -21,6 +24,7 @@ PASSWORD_ATTEMPTS = 3
 ZOOM_PRESETS = [50, 75, 100, 125, 150, 200, 300, 400]
 FIT_WIDTH_TEXT = "Fit Width"
 FIT_PAGE_TEXT = "Fit Page"
+PDF_FILTER = "PDF documents (*.pdf);;All files (*)"
 
 
 def pdf_paths_from_mime(mime: QMimeData) -> list[Path]:
@@ -80,11 +84,40 @@ class MainWindow(QMainWindow):
 
     def _create_actions(self) -> None:
         SK = QKeySequence.StandardKey
+        # File
         self.open_action = self._action("&Open…", self.open_dialog, SK.Open, "document-open")
+        self.save_action = self._action("&Save", self.save, SK.Save, "document-save")
+        self.save_as_action = self._action("Save &As…", self.save_as, SK.SaveAs,
+                                           "document-save-as")
         self.close_action = self._action("&Close", self.close_document, SK.Close,
                                          "document-close")
         self.quit_action = self._action("&Quit", self.close, SK.Quit, "application-exit")
 
+        # Edit
+        self.undo_action = self._action("&Undo", self.undo, SK.Undo, "edit-undo")
+        self.redo_action = self._action("&Redo", self.redo,
+                                        [QKeySequence(SK.Redo), QKeySequence("Ctrl+Y")],
+                                        "edit-redo")
+
+        # Pages
+        self.delete_pages_action = self._action("&Delete Pages", self.delete_pages,
+                                                SK.Delete, "edit-delete")
+        self.rotate_left_action = self._action(
+            "Rotate &Left", lambda: self.rotate_pages(-90), "Ctrl+Left", "object-rotate-left")
+        self.rotate_right_action = self._action(
+            "Rotate &Right", lambda: self.rotate_pages(90), "Ctrl+Right", "object-rotate-right")
+        self.rotate_180_action = self._action("Rotate &180°", lambda: self.rotate_pages(180))
+        self.move_up_action = self._action("Move &Up", lambda: self.move_pages_by(-1),
+                                           "Ctrl+Shift+Up", "go-up")
+        self.move_down_action = self._action("Move Do&wn", lambda: self.move_pages_by(1),
+                                             "Ctrl+Shift+Down", "go-down")
+        self.insert_pages_action = self._action("&Insert Pages from File…",
+                                                self.insert_pages_dialog, "Ctrl+Shift+I",
+                                                "list-add")
+        self.extract_pages_action = self._action("E&xtract Pages…", self.extract_pages_dialog,
+                                                 "Ctrl+Shift+E", "document-export")
+
+        # View
         self.zoom_in_action = self._action(
             "Zoom &In", lambda: self.page_view.zoom_by(1.25),
             [QKeySequence(SK.ZoomIn), QKeySequence("Ctrl+=")], "zoom-in")
@@ -98,7 +131,12 @@ class MainWindow(QMainWindow):
         self.fit_page_action = self._action(
             "Fit &Page", lambda: self.page_view.set_fit_mode(FitMode.PAGE), "Ctrl+2",
             "zoom-fit-best")
+        self.thumbnails_action = self._action(
+            "&Thumbnails", lambda checked: self.thumbnails.setVisible(checked), "F4")
+        self.thumbnails_action.setCheckable(True)
+        self.thumbnails_action.setChecked(True)
 
+        # Go
         self.prev_page_action = self._action(
             "&Previous Page", lambda: self.page_view.go_to_page(self.page_view.current_page - 1),
             None, "go-previous")
@@ -112,16 +150,16 @@ class MainWindow(QMainWindow):
             "Ctrl+End", "go-last")
         self.go_to_action = self._action("&Go to Page…", self._focus_page_box, "Ctrl+G")
 
-        self.thumbnails_action = self._action(
-            "&Thumbnails", lambda checked: self.thumbnails.setVisible(checked), "F4")
-        self.thumbnails_action.setCheckable(True)
-        self.thumbnails_action.setChecked(True)
-
+        self.page_actions = [
+            self.delete_pages_action, self.rotate_left_action, self.rotate_right_action,
+            self.rotate_180_action, self.move_up_action, self.move_down_action,
+            self.insert_pages_action, self.extract_pages_action,
+        ]
         self.document_actions = [
-            self.close_action, self.zoom_in_action, self.zoom_out_action,
-            self.actual_size_action, self.fit_width_action, self.fit_page_action,
-            self.prev_page_action, self.next_page_action, self.first_page_action,
-            self.last_page_action, self.go_to_action,
+            self.save_as_action, self.close_action, self.zoom_in_action,
+            self.zoom_out_action, self.actual_size_action, self.fit_width_action,
+            self.fit_page_action, self.first_page_action, self.last_page_action,
+            self.go_to_action, *self.page_actions,
         ]
 
     def _build_menus(self) -> None:
@@ -130,9 +168,25 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.open_action)
         self.recent_menu = file_menu.addMenu("Open &Recent")
         file_menu.addSeparator()
+        file_menu.addAction(self.save_action)
+        file_menu.addAction(self.save_as_action)
+        file_menu.addSeparator()
         file_menu.addAction(self.close_action)
         file_menu.addSeparator()
         file_menu.addAction(self.quit_action)
+
+        edit_menu = bar.addMenu("&Edit")
+        edit_menu.addAction(self.undo_action)
+        edit_menu.addAction(self.redo_action)
+
+        pages_menu = bar.addMenu("&Pages")
+        for group in ((self.delete_pages_action,),
+                      (self.rotate_left_action, self.rotate_right_action, self.rotate_180_action),
+                      (self.move_up_action, self.move_down_action),
+                      (self.insert_pages_action, self.extract_pages_action)):
+            for action in group:
+                pages_menu.addAction(action)
+            pages_menu.addSeparator()
 
         view_menu = bar.addMenu("&View")
         for action in (self.zoom_in_action, self.zoom_out_action, self.actual_size_action,
@@ -148,6 +202,12 @@ class MainWindow(QMainWindow):
         go_menu.addSeparator()
         go_menu.addAction(self.go_to_action)
 
+        # Right-click menu on the thumbnails.
+        for action in (self.delete_pages_action, self.rotate_left_action,
+                       self.rotate_right_action, self.move_up_action, self.move_down_action,
+                       self.insert_pages_action, self.extract_pages_action):
+            self.thumbnails.addAction(action)
+
         self._rebuild_recent_menu()
 
     def _build_toolbar(self) -> None:
@@ -155,6 +215,10 @@ class MainWindow(QMainWindow):
         tb.setObjectName("main-toolbar")
         tb.setMovable(False)
         tb.addAction(self.open_action)
+        tb.addAction(self.save_action)
+        tb.addSeparator()
+        tb.addAction(self.undo_action)
+        tb.addAction(self.redo_action)
         tb.addSeparator()
         tb.addAction(self.prev_page_action)
 
@@ -178,6 +242,10 @@ class MainWindow(QMainWindow):
         tb.addAction(self.zoom_in_action)
         tb.addAction(self.fit_width_action)
         tb.addAction(self.fit_page_action)
+        tb.addSeparator()
+        tb.addAction(self.rotate_left_action)
+        tb.addAction(self.rotate_right_action)
+        tb.addAction(self.delete_pages_action)
 
     def _build_statusbar(self) -> None:
         self.status_label = QLabel()
@@ -187,6 +255,9 @@ class MainWindow(QMainWindow):
         self.page_view.currentPageChanged.connect(self._on_current_page_changed)
         self.page_view.zoomChanged.connect(lambda _z: self._update_zoom_box())
         self.thumbnails.pageActivated.connect(self.page_view.go_to_page)
+        model = self.thumbnails.thumbnail_model
+        model.movePagesRequested.connect(self.move_pages_to)
+        model.filesDropped.connect(lambda paths, at: self.insert_pages_from(paths, at))
         self.page_box.valueChanged.connect(lambda v: self.page_view.go_to_page(v - 1))
         self.zoom_box.textActivated.connect(self._on_zoom_text)
         self.zoom_box.lineEdit().editingFinished.connect(
@@ -199,42 +270,57 @@ class MainWindow(QMainWindow):
         return self._session
 
     def open_dialog(self) -> None:
-        start = str(Path(self._recent_files()[0]).parent) if self._recent_files() else ""
-        path, _ = QFileDialog.getOpenFileName(self, "Open PDF", start,
-                                              "PDF documents (*.pdf);;All files (*)")
+        path = self._ask_open_path("Open PDF")
         if path:
             self.open_file(path)
 
     def open_file(self, path: str | Path) -> bool:
         """Open ``path``, asking for a password if needed. Returns success."""
         path = Path(path).expanduser().resolve()
-        password: str | None = None
-        for _attempt in range(PASSWORD_ATTEMPTS + 1):
-            try:
-                session = DocumentSession.open(path, password)
-                break
-            except PasswordRequired as exc:
-                if _attempt == PASSWORD_ATTEMPTS:
-                    self._show_error(f"Could not open {path.name}", str(exc))
-                    return False
-                password = self._ask_password(path, exc.wrong_password)
-                if password is None:
-                    return False
-            except DocumentError as exc:
-                self._show_error(f"Could not open {path.name}", str(exc))
-                self._remove_recent(path)
-                return False
+        if not self.maybe_save():
+            return False
+        opened = self._open_with_password(path, lambda pw: DocumentSession.open(path, pw))
+        if opened is None:
+            return False
 
-        self.close_document()
-        self._session = session
-        self.thumbnails.set_session(session)
+        self._discard_document()
+        self._session = opened
+        self.thumbnails.set_session(opened)
         self._stack.setCurrentWidget(self._splitter)
-        self.page_view.set_session(session)
+        self.page_view.set_session(opened)
         self._add_recent(path)
         self._update_ui()
         return True
 
-    def close_document(self) -> None:
+    def _open_with_password(self, path: Path, opener: Callable[[str | None], object]):
+        """Call ``opener(password)``, prompting for passwords. None on failure/cancel."""
+        password: str | None = None
+        for attempt in range(PASSWORD_ATTEMPTS + 1):
+            try:
+                return opener(password)
+            except PasswordRequired as exc:
+                if attempt == PASSWORD_ATTEMPTS:
+                    self._show_error(f"Could not open {path.name}", str(exc))
+                    return None
+                password = self._ask_password(path, exc.wrong_password)
+                if password is None:
+                    return None
+            except DocumentError as exc:
+                self._show_error(f"Could not open {path.name}", str(exc))
+                self._remove_recent(path)
+                return None
+        return None
+
+    def close_document(self) -> bool:
+        """Close the document, asking about unsaved changes. False if cancelled."""
+        if self._session is None:
+            return True
+        if not self.maybe_save():
+            return False
+        self._discard_document()
+        return True
+
+    def _discard_document(self) -> None:
         if self._session is None:
             return
         self.page_view.set_session(None)
@@ -244,9 +330,161 @@ class MainWindow(QMainWindow):
         self._stack.setCurrentWidget(self._empty)
         self._update_ui()
 
-    def closeEvent(self, event) -> None:
-        self.close_document()
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if not self.close_document():
+            event.ignore()
+            return
         super().closeEvent(event)
+
+    # ----------------------------------------------------------------- saving
+
+    def maybe_save(self) -> bool:
+        """If there are unsaved changes, ask what to do. False means cancel."""
+        if self._session is None or not self._session.modified:
+            return True
+        choice = self._ask_save_changes(self._session.path.name)
+        if choice == "save":
+            return self.save()
+        return choice == "discard"
+
+    def save(self) -> bool:
+        if self._session is None:
+            return False
+        return self._save_to(None)
+
+    def save_as(self) -> bool:
+        if self._session is None:
+            return False
+        path = self._ask_save_path("Save As", self._session.path)
+        if not path:
+            return False
+        return self._save_to(Path(path))
+
+    def _save_to(self, path: Path | None) -> bool:
+        try:
+            self._session.save(path)
+        except SaveError as exc:
+            self._show_error("Save failed", str(exc))
+            return False
+        self._add_recent(self._session.path)
+        # The live document was reopened from the saved file.
+        self.page_view.reload(None)
+        self.thumbnails.reload()
+        self._update_ui()
+        self.statusBar().showMessage(f"Saved {self._session.path.name}", 3000)
+        return True
+
+    # ---------------------------------------------------------------- editing
+
+    def undo(self) -> None:
+        if self._session and self._session.can_undo:
+            label = self._session.undo_label
+            self._session.undo()
+            self._after_edit(None)
+            self.statusBar().showMessage(f"Undid: {label}", 3000)
+
+    def redo(self) -> None:
+        if self._session and self._session.can_redo:
+            label = self._session.redo_label
+            self._session.redo()
+            self._after_edit(None)
+            self.statusBar().showMessage(f"Redid: {label}", 3000)
+
+    def target_pages(self) -> list[int]:
+        """Pages an action applies to: the thumbnail selection, else the current page."""
+        selected = self.thumbnails.selected_pages()
+        if selected:
+            return selected
+        current = self.page_view.current_page
+        return [current] if current >= 0 else []
+
+    def delete_pages(self) -> None:
+        targets = self.target_pages()
+        if not self._run(lambda: pages.delete_pages(self._session, targets)):
+            return
+        self._after_edit(min(targets[0], self._session.page_count - 1))
+
+    def rotate_pages(self, degrees: int) -> None:
+        targets = self.target_pages()
+        if self._run(lambda: pages.rotate_pages(self._session, targets, degrees)):
+            self._after_edit(None, select=targets)
+
+    def move_pages_to(self, rows: list[int], target: int) -> None:
+        result: list[int] = []
+        if self._run(lambda: result.extend(pages.move_pages(self._session, rows, target))):
+            self._after_edit(result[0], select=result)
+
+    def move_pages_by(self, step: int) -> None:
+        """Move the target pages one position up (-1) or down (+1)."""
+        targets = self.target_pages()
+        if not targets:
+            return
+        if step < 0:
+            insertion = max(0, targets[0] - 1)
+        else:
+            insertion = min(self._session.page_count, targets[-1] + 2)
+        self.move_pages_to(targets, insertion)
+
+    def insert_pages_dialog(self) -> None:
+        path = self._ask_open_path("Insert Pages from File")
+        if not path:
+            return
+        targets = self.target_pages()
+        at = targets[-1] + 1 if targets else self._session.page_count
+        self.insert_pages_from([Path(path)], at)
+
+    def insert_pages_from(self, paths: list[Path], at: int) -> None:
+        """Insert all pages of each PDF in ``paths``, in order, before position ``at``."""
+        if self._session is None:
+            return
+        inserted: list[int] = []
+        for path in paths:
+            position = at + len(inserted)
+            result = self._open_with_password(
+                path, lambda pw, p=path, pos=position:
+                    pages.insert_from_file(self._session, p, pos, pw))
+            if result is None:
+                break
+            inserted.extend(result)
+        if inserted:
+            self._after_edit(inserted[0], select=inserted)
+
+    def extract_pages_dialog(self) -> None:
+        targets = self.target_pages()
+        if not targets:
+            return
+        stem = self._session.path.stem
+        suggestion = self._session.path.with_name(f"{stem} (pages).pdf")
+        path = self._ask_save_path(f"Extract {pages.pages_label(len(targets))}", suggestion)
+        if not path:
+            return
+        try:
+            pages.extract_pages(self._session, targets, path)
+        except (SaveError, PageError) as exc:
+            self._show_error("Extract failed", str(exc))
+            return
+        self.statusBar().showMessage(
+            f"Extracted {pages.pages_label(len(targets))} to {Path(path).name}", 3000)
+
+    def _run(self, operation: Callable[[], object]) -> bool:
+        """Run a page operation, reporting PageErrors. True on success."""
+        if self._session is None:
+            return False
+        try:
+            operation()
+        except PageError as exc:
+            self._show_error("Can't do that", str(exc))
+            return False
+        return True
+
+    def _after_edit(self, focus_page: int | None, select: list[int] | None = None) -> None:
+        """Refresh views after the document changed."""
+        self.thumbnails.reload()
+        self.page_view.reload(focus_page)
+        if select:
+            current = focus_page if focus_page is not None else select[0]
+            self.thumbnails.select_pages(select, current)
+        self._update_ui()
 
     # Overridable hooks (tests replace these to avoid modal dialogs).
 
@@ -256,6 +494,30 @@ class MainWindow(QMainWindow):
         text, ok = QInputDialog.getText(self, "Password required", prompt,
                                         QLineEdit.EchoMode.Password)
         return text if ok else None
+
+    def _ask_open_path(self, title: str) -> str | None:
+        recent = self._recent_files()
+        start = str(Path(recent[0]).parent) if recent else ""
+        path, _ = QFileDialog.getOpenFileName(self, title, start, PDF_FILTER)
+        return path or None
+
+    def _ask_save_path(self, title: str, suggestion: Path) -> str | None:
+        path, _ = QFileDialog.getSaveFileName(self, title, str(suggestion), PDF_FILTER)
+        if path and not path.lower().endswith(".pdf"):
+            path += ".pdf"
+        return path or None
+
+    def _ask_save_changes(self, name: str) -> str:
+        """Return "save", "discard" or "cancel"."""
+        box = QMessageBox(QMessageBox.Icon.Warning, "Unsaved changes",
+                          f"Save changes to {name} before closing?",
+                          QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
+                          | QMessageBox.StandardButton.Cancel, self)
+        box.setDefaultButton(QMessageBox.StandardButton.Save)
+        answer = box.exec()
+        return {QMessageBox.StandardButton.Save: "save",
+                QMessageBox.StandardButton.Discard: "discard"}.get(
+                    QMessageBox.StandardButton(answer), "cancel")
 
     def _show_error(self, title: str, message: str) -> None:
         QMessageBox.critical(self, title, message)
@@ -307,11 +569,21 @@ class MainWindow(QMainWindow):
     # -------------------------------------------------------------- UI state
 
     def _update_ui(self) -> None:
-        has_doc = self._session is not None
+        session = self._session
+        has_doc = session is not None
         for action in self.document_actions:
             action.setEnabled(has_doc)
         self.page_box.setEnabled(has_doc)
         self.zoom_box.setEnabled(has_doc)
+
+        self.save_action.setEnabled(has_doc and session.modified)
+        self.undo_action.setEnabled(has_doc and session.can_undo)
+        self.redo_action.setEnabled(has_doc and session.can_redo)
+        self.undo_action.setText(f"&Undo {session.undo_label}" if has_doc and session.can_undo
+                                 else "&Undo")
+        self.redo_action.setText(f"&Redo {session.redo_label}" if has_doc and session.can_redo
+                                 else "&Redo")
+        self.delete_pages_action.setEnabled(has_doc and session.page_count > 1)
 
         count = self.page_view.page_count
         self.page_box.blockSignals(True)
@@ -319,19 +591,25 @@ class MainWindow(QMainWindow):
         self.page_box.blockSignals(False)
         self.page_count_label.setText(f" of {count} ")
         if has_doc:
-            self.setWindowTitle(f"{self._session.path.name} — {APP_NAME}")
+            self.setWindowTitle(f"{session.path.name}[*] — {APP_NAME}")
+            self.setWindowModified(session.modified)
         else:
             self.setWindowTitle(APP_NAME)
-        self._on_current_page_changed(self.page_view.current_page)
+            self.setWindowModified(False)
+        self._update_page_controls(self.page_view.current_page)
         self._update_zoom_box()
 
     def _on_current_page_changed(self, index: int) -> None:
+        if self.page_view.page_count and index >= 0:
+            self.thumbnails.set_current_page(index)
+        self._update_page_controls(index)
+
+    def _update_page_controls(self, index: int) -> None:
         count = self.page_view.page_count
         if count and index >= 0:
             self.page_box.blockSignals(True)
             self.page_box.setValue(index + 1)
             self.page_box.blockSignals(False)
-            self.thumbnails.set_current_page(index)
         self.prev_page_action.setEnabled(count > 0 and index > 0)
         self.next_page_action.setEnabled(count > 0 and index < count - 1)
         self._update_status()

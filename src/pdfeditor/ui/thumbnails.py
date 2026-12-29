@@ -3,11 +3,22 @@
 Thumbnails are rendered lazily: the view only asks the model for the
 decoration of rows it actually paints, so the model queues those rows and
 renders them one per event-loop turn.
+
+The sidebar supports multi-selection and drag & drop: dragging thumbnails
+reorders pages, dropping PDF files inserts their pages at the drop position.
+The model never changes the document itself; it emits requests that the main
+window carries out as undoable edits.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import QAbstractListModel, QModelIndex, QPoint, QRect, QSize, Qt, QTimer, Signal
+import json
+from pathlib import Path
+
+from PySide6.QtCore import (
+    QAbstractListModel, QByteArray, QItemSelection, QItemSelectionModel, QMimeData,
+    QModelIndex, QPoint, QRect, QSize, Qt, QTimer, Signal,
+)
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView, QListView, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
@@ -19,11 +30,15 @@ from pdfeditor.ui.imaging import render_pixmap
 THUMB_SIZE = QSize(120, 160)   # logical pixels; a page is fitted inside this box
 CELL_PADDING = 8
 LABEL_HEIGHT = 20
+PAGES_MIME = "application/x-pdfeditor-pages"
 CELL_SIZE = QSize(THUMB_SIZE.width() + 2 * CELL_PADDING,
                   THUMB_SIZE.height() + 2 * CELL_PADDING + LABEL_HEIGHT)
 
 
 class ThumbnailModel(QAbstractListModel):
+    movePagesRequested = Signal(list, int)   # rows, insertion point
+    filesDropped = Signal(list, int)         # [Path], insertion point
+
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._session: DocumentSession | None = None
@@ -43,6 +58,10 @@ class ThumbnailModel(QAbstractListModel):
         self._thumbs.clear()
         self._queue.clear()
         self.endResetModel()
+
+    def reload(self) -> None:
+        """The document changed: forget all thumbnails."""
+        self.set_session(self._session)
 
     # ------------------------------------------------------------------ model
 
@@ -66,6 +85,48 @@ class ThumbnailModel(QAbstractListModel):
         if role == Qt.ItemDataRole.ToolTipRole:
             return f"Page {row + 1}"
         return None
+
+    # ------------------------------------------------------------ drag & drop
+
+    def flags(self, index: QModelIndex) -> Qt.ItemFlag:
+        if not index.isValid():
+            # Drops land *between* items (on the root), never onto one.
+            return Qt.ItemFlag.ItemIsDropEnabled
+        return (Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+                | Qt.ItemFlag.ItemIsDragEnabled)
+
+    def supportedDropActions(self) -> Qt.DropAction:
+        return Qt.DropAction.MoveAction | Qt.DropAction.CopyAction
+
+    def supportedDragActions(self) -> Qt.DropAction:
+        return Qt.DropAction.MoveAction
+
+    def mimeTypes(self) -> list[str]:
+        return [PAGES_MIME, "text/uri-list"]
+
+    def mimeData(self, indexes) -> QMimeData:
+        mime = QMimeData()
+        rows = sorted({i.row() for i in indexes if i.isValid()})
+        mime.setData(PAGES_MIME, QByteArray(json.dumps(rows).encode()))
+        return mime
+
+    def canDropMimeData(self, mime: QMimeData, action, row, column, parent) -> bool:
+        return mime.hasFormat(PAGES_MIME) or bool(_dropped_pdfs(mime))
+
+    def dropMimeData(self, mime: QMimeData, action, row: int, column: int,
+                     parent: QModelIndex) -> bool:
+        if self._session is None:
+            return False
+        target = row if row >= 0 else (parent.row() if parent.isValid() else self.rowCount())
+        if mime.hasFormat(PAGES_MIME):
+            rows = json.loads(bytes(mime.data(PAGES_MIME)).decode())
+            if rows:
+                self.movePagesRequested.emit(rows, target)
+        elif paths := _dropped_pdfs(mime):
+            self.filesDropped.emit(paths, target)
+        # Always False: the document edit (followed by a model reload) does the
+        # work, so the view must not remove the dragged rows itself.
+        return False
 
     # -------------------------------------------------------------- rendering
 
@@ -109,6 +170,13 @@ class ThumbnailModel(QAbstractListModel):
     @property
     def rendered_rows(self) -> list[int]:
         return sorted(self._thumbs)
+
+
+def _dropped_pdfs(mime: QMimeData) -> list[Path]:
+    if not mime.hasUrls():
+        return []
+    return [Path(url.toLocalFile()) for url in mime.urls()
+            if url.isLocalFile() and url.toLocalFile().lower().endswith(".pdf")]
 
 
 class ThumbnailDelegate(QStyledItemDelegate):
@@ -157,7 +225,12 @@ class ThumbnailPanel(QListView):
         self.setModel(self._model)
         self.setItemDelegate(ThumbnailDelegate(self))
         self.setUniformItemSizes(True)
-        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
+        self.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.setDragDropOverwriteMode(False)
+        self.setDropIndicatorShown(True)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.ActionsContextMenu)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setMinimumWidth(CELL_SIZE.width() + 24)
         self.verticalScrollBar().valueChanged.connect(self._model.forget_queue)
@@ -172,15 +245,46 @@ class ThumbnailPanel(QListView):
         self._model.device_pixel_ratio = self.devicePixelRatioF()
         self._model.set_session(session)
 
+    def reload(self) -> None:
+        self._model.reload()
+
     def set_current_page(self, index: int) -> None:
-        """Highlight ``index`` without emitting pageActivated."""
+        """Highlight ``index`` without emitting pageActivated.
+
+        If the page is already part of a multi-selection, the selection is kept.
+        """
         if not 0 <= index < self._model.rowCount():
             return
+        model_index = self._model.index(index)
+        selection = self.selectionModel()
+        flags = (QItemSelectionModel.SelectionFlag.NoUpdate if selection.isSelected(model_index)
+                 else QItemSelectionModel.SelectionFlag.ClearAndSelect)
         self._syncing = True
         try:
-            model_index = self._model.index(index)
-            self.setCurrentIndex(model_index)
+            selection.setCurrentIndex(model_index, flags)
             self.scrollTo(model_index)
+        finally:
+            self._syncing = False
+
+    def selected_pages(self) -> list[int]:
+        return sorted(i.row() for i in self.selectionModel().selectedIndexes())
+
+    def select_pages(self, rows: list[int], current: int | None = None) -> None:
+        """Select ``rows`` (and make ``current`` the current one) without signals."""
+        count = self._model.rowCount()
+        rows = [r for r in rows if 0 <= r < count]
+        selection = QItemSelection()
+        for row in rows:
+            idx = self._model.index(row)
+            selection.select(idx, idx)
+        model = self.selectionModel()
+        self._syncing = True
+        try:
+            model.select(selection, QItemSelectionModel.SelectionFlag.ClearAndSelect)
+            if current is not None and 0 <= current < count:
+                model.setCurrentIndex(self._model.index(current),
+                                      QItemSelectionModel.SelectionFlag.NoUpdate)
+                self.scrollTo(self._model.index(current))
         finally:
             self._syncing = False
 

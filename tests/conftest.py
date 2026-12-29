@@ -39,6 +39,8 @@ def window(qapp, settings):
     win.show()
     qapp.processEvents()
     yield win
+    # Never block on a real "Save changes?" dialog when tearing down.
+    win._ask_save_changes = lambda name: "discard"
     win.close()
     qapp.processEvents()
 

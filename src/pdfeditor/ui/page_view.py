@@ -95,13 +95,24 @@ class PageView(QGraphicsView):
     # ---------------------------------------------------------------- document
 
     def set_session(self, session: DocumentSession | None) -> None:
+        self._session = session
+        self.reload(0)
+
+    def reload(self, focus_page: int | None = None) -> None:
+        """Rebuild after the document changed; keep zoom, show ``focus_page``.
+
+        ``focus_page=None`` keeps the current scroll position.
+        """
+        session = self._session
+        bar = self.verticalScrollBar()
+        scroll = (bar.value(), self.horizontalScrollBar().value())
         self.scene().clear()
         self._items.clear()
         self._tops.clear()
         self._cache.clear()
         self._cache_bytes = 0
+        # Reset so the current page is re-announced: its content may have changed.
         self._current = -1
-        self._session = session
         if session is None or session.page_count == 0:
             self.scene().setSceneRect(QRectF())
             return
@@ -119,8 +130,12 @@ class PageView(QGraphicsView):
         self.scene().setSceneRect(0, 0, max_w + 2 * PAGE_GAP, y)
 
         self._apply_fit()
-        self.go_to_page(0)
-        self._update_current_page()
+        if focus_page is None:
+            bar.setValue(scroll[0])
+            self.horizontalScrollBar().setValue(scroll[1])
+            self._update_current_page()
+        else:
+            self.go_to_page(focus_page)
         self._schedule_render()
 
     @property

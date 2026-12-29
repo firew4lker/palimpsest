@@ -20,6 +20,7 @@ import pymupdf
 ENCRYPTED_USER_PW = "user"
 ENCRYPTED_OWNER_PW = "owner"
 MANY_PAGES_COUNT = 500
+TEN_PAGES_COUNT = 10
 WATERMARK_PAGES = 4
 
 LINES = [
@@ -212,6 +213,11 @@ def encrypted(path: Path) -> None:
                       user_pw=ENCRYPTED_USER_PW, owner_pw=ENCRYPTED_OWNER_PW)
 
 
+def ten_pages(path: Path) -> None:
+    """TEN_PAGES_COUNT pages whose first text line is "Page N", for page operations."""
+    _text_doc(TEN_PAGES_COUNT).save(path, garbage=3, deflate=True)
+
+
 def many_pages(path: Path) -> None:
     """MANY_PAGES_COUNT pages, for viewer performance checks."""
     _text_doc(MANY_PAGES_COUNT).save(path, garbage=3, deflate=True)
@@ -229,6 +235,7 @@ FIXTURES = {
     "wm_repeated_text": wm_repeated_text,
     "rotated_pages": rotated_pages,
     "encrypted": encrypted,
+    "ten_pages": ten_pages,
     "many_pages": many_pages,
 }
 

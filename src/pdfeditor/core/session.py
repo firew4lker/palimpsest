@@ -1,15 +1,31 @@
-"""The open document: loading, password handling and page rendering.
+"""The open document: loading, password handling, rendering, undo/redo, saving.
 
 This module must not import Qt. Rendered pages are returned as raw RGB bytes;
 the UI converts them to images.
+
+Undo is snapshot-based: before every edit the whole document is serialized to
+bytes (fast: streams are copied as they are). Undo/redo swap the live document
+for a snapshot. PyMuPDF's own journalling is not used because, while it is
+enabled, some read operations (e.g. text extraction on rotated pages) fail.
 """
 
 from __future__ import annotations
 
+import itertools
+import os
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 import pymupdf
+
+UNDO_BUDGET_BYTES = 1024 * 1024 * 1024   # total size of undo + redo snapshots
+MAX_UNDO_STEPS = 100
+
+# Errors PyMuPDF raises: its own (RuntimeError subclasses) and raw MuPDF ones.
+PDF_ERRORS = (RuntimeError, pymupdf.mupdf.FzErrorBase)
 
 
 class DocumentError(Exception):
@@ -26,6 +42,10 @@ class PasswordRequired(DocumentError):
         super().__init__(f"{reason} for {path.name}")
 
 
+class SaveError(Exception):
+    """The document could not be written."""
+
+
 @dataclass(frozen=True)
 class RenderedPage:
     """A rendered page as packed 8-bit RGB pixels (3 bytes per pixel)."""
@@ -36,34 +56,55 @@ class RenderedPage:
     samples: bytes
 
 
+@dataclass(frozen=True)
+class _Snapshot:
+    label: str
+    data: bytes
+    state: int
+
+
+def open_pdf(path: str | Path, password: str | None = None) -> pymupdf.Document:
+    """Open and authenticate a PDF, raising DocumentError/PasswordRequired."""
+    path = Path(path)
+    try:
+        doc = pymupdf.open(path)
+    except PDF_ERRORS as exc:  # pymupdf.FileNotFoundError, FileDataError, ...
+        raise DocumentError(str(exc)) from exc
+    if not doc.is_pdf:
+        doc.close()
+        raise DocumentError(f"{path.name} is not a PDF file")
+    if doc.needs_pass and not (password is not None and doc.authenticate(password)):
+        doc.close()
+        raise PasswordRequired(path, wrong_password=password is not None)
+    return doc
+
+
 class DocumentSession:
     """Owns one open PDF document. Use :meth:`open` to create one."""
 
-    def __init__(self, doc: pymupdf.Document, path: Path) -> None:
+    def __init__(self, doc: pymupdf.Document, path: Path, password: str | None = None) -> None:
         self._doc = doc
         self.path = path
-        # Display sizes in points, with /Rotate already applied.
-        self._sizes: list[tuple[float, float]] = [
-            (page.rect.width, page.rect.height) for page in doc
-        ]
+        self._password = password
+        self._undo: list[_Snapshot] = []
+        self._redo: list[_Snapshot] = []
+        self._state_ids = itertools.count(1)
+        self._state = 0          # id of the current document state
+        self._saved_state = 0    # id of the state that matches the file on disk
+        self._in_edit = False
+        self._refresh_sizes()
 
     @classmethod
     def open(cls, path: str | Path, password: str | None = None) -> DocumentSession:
         path = Path(path)
-        try:
-            doc = pymupdf.open(path)
-        except RuntimeError as exc:  # pymupdf.FileNotFoundError, FileDataError, ...
-            raise DocumentError(str(exc)) from exc
-
-        if not doc.is_pdf:
-            doc.close()
-            raise DocumentError(f"{path.name} is not a PDF file")
-        if doc.needs_pass and not (password is not None and doc.authenticate(password)):
-            doc.close()
-            raise PasswordRequired(path, wrong_password=password is not None)
-        return cls(doc, path)
+        return cls(open_pdf(path, password), path, password)
 
     # ------------------------------------------------------------------ queries
+
+    @property
+    def doc(self) -> pymupdf.Document:
+        """The live PyMuPDF document. Modify it only inside :meth:`edit`."""
+        return self._doc
 
     @property
     def page_count(self) -> int:
@@ -77,6 +118,18 @@ class DocumentSession:
     def max_page_width(self) -> float:
         return max((w for w, _h in self._sizes), default=0.0)
 
+    @property
+    def is_encrypted(self) -> bool:
+        return bool(self._doc.is_encrypted or self._doc.needs_pass)
+
+    @property
+    def modified(self) -> bool:
+        return self._state != self._saved_state
+
+    def _refresh_sizes(self) -> None:
+        # Display sizes in points, with /Rotate already applied.
+        self._sizes = [(page.rect.width, page.rect.height) for page in self._doc]
+
     # ---------------------------------------------------------------- rendering
 
     def render_page(self, index: int, scale: float) -> RenderedPage:
@@ -85,7 +138,128 @@ class DocumentSession:
         pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), alpha=False)
         return RenderedPage(pix.width, pix.height, pix.stride, pix.samples)
 
+    # ------------------------------------------------------------------ editing
+
+    @contextmanager
+    def edit(self, label: str) -> Iterator[pymupdf.Document]:
+        """Make one undoable change to the document.
+
+        ``with session.edit("Delete page") as doc: doc.delete_page(0)``.
+        If the block raises, the document is restored and the error re-raised.
+        """
+        if self._in_edit:
+            raise RuntimeError("edits cannot be nested")
+        before = self._snapshot(label, self._state)
+        self._in_edit = True
+        try:
+            yield self._doc
+        except BaseException:
+            self._load(before.data)
+            raise
+        finally:
+            self._in_edit = False
+        self._undo.append(before)
+        self._redo.clear()
+        self._state = next(self._state_ids)
+        self._enforce_budget()
+        self._refresh_sizes()
+
+    @property
+    def can_undo(self) -> bool:
+        return bool(self._undo)
+
+    @property
+    def can_redo(self) -> bool:
+        return bool(self._redo)
+
+    @property
+    def undo_label(self) -> str | None:
+        return self._undo[-1].label if self._undo else None
+
+    @property
+    def redo_label(self) -> str | None:
+        return self._redo[-1].label if self._redo else None
+
+    def undo(self) -> None:
+        if not self._undo:
+            return
+        target = self._undo.pop()
+        self._redo.append(self._snapshot(target.label, self._state))
+        self._load(target.data)
+        self._state = target.state
+
+    def redo(self) -> None:
+        if not self._redo:
+            return
+        target = self._redo.pop()
+        self._undo.append(self._snapshot(target.label, self._state))
+        self._load(target.data)
+        self._state = target.state
+
+    def _snapshot(self, label: str, state: int) -> _Snapshot:
+        return _Snapshot(label, self._doc.tobytes(encryption=pymupdf.PDF_ENCRYPT_KEEP), state)
+
+    def _load(self, data: bytes) -> None:
+        doc = pymupdf.open(stream=data, filetype="pdf")
+        if doc.needs_pass:
+            doc.authenticate(self._password or "")
+        self._doc.close()
+        self._doc = doc
+        self._refresh_sizes()
+
+    def _enforce_budget(self) -> None:
+        """Drop the oldest undo steps beyond the step and memory limits (keep ≥ 1)."""
+        def total() -> int:
+            return sum(len(s.data) for s in self._undo + self._redo)
+
+        while len(self._undo) > MAX_UNDO_STEPS:
+            self._undo.pop(0)
+        while len(self._undo) > 1 and total() > UNDO_BUDGET_BYTES:
+            self._undo.pop(0)
+
+    # ------------------------------------------------------------------- saving
+
+    def save(self, path: str | Path | None = None) -> None:
+        """Save to ``path`` (default: the current file), keeping any encryption.
+
+        Writes a temporary file next to the target and renames it into place, so
+        a failed save never damages the existing file. Unused objects (deleted
+        pages and images) are garbage-collected from the output.
+        """
+        target = Path(path) if path is not None else self.path
+        target = target.expanduser().resolve()
+        try:
+            fd, tmp_name = tempfile.mkstemp(prefix=f".{target.stem}-", suffix=".pdf",
+                                            dir=target.parent)
+        except OSError as exc:
+            raise SaveError(f"Cannot write to {target.parent}: {exc.strerror}") from exc
+        os.close(fd)
+        tmp = Path(tmp_name)
+        try:
+            self._doc.save(tmp, garbage=3, deflate=True, encryption=pymupdf.PDF_ENCRYPT_KEEP)
+            if target.exists():
+                os.chmod(tmp, target.stat().st_mode & 0o7777)
+            else:
+                os.chmod(tmp, 0o666 & ~_umask())
+            os.replace(tmp, target)
+        except (OSError, *PDF_ERRORS) as exc:
+            tmp.unlink(missing_ok=True)
+            raise SaveError(f"Could not save {target.name}: {exc}") from exc
+
+        # Continue from the file just written, so the view matches what's on disk.
+        self._doc.close()
+        self._doc = open_pdf(target, self._password)
+        self._refresh_sizes()
+        self.path = target
+        self._saved_state = self._state
+
     # ---------------------------------------------------------------- lifecycle
 
     def close(self) -> None:
         self._doc.close()
+
+
+def _umask() -> int:
+    mask = os.umask(0)
+    os.umask(mask)
+    return mask
