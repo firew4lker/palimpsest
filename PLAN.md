@@ -15,6 +15,7 @@ covering only the editing features that matter for this project.
 | G6 | Select and delete vector graphics and text blocks | Should |
 | G7 | Multi-line / paragraph editing with re-wrap | Could (later) |
 | G8 | Undo/redo for every operation; Save / Save As | Must |
+| G9 | Move selected objects (mouse, arrow keys); cut / copy / paste them | Should |
 
 ### Non-goals
 Form creation/filling, form JavaScript, digital signatures, OCR, annotation authoring,
@@ -116,7 +117,9 @@ PDF Editor/
 │   │   ├── text_edit.py       # in-place line editing: layout, rewrite, verify
 │   │   ├── fonts.py           # font encoders, glyph coverage, fallback fonts
 │   │   ├── watermarks.py      # watermark detectors, removal, previews
-│   │   ├── content_stream.py  # pikepdf operator editing: marked content, Do
+│   │   ├── placement.py       # move / cut / copy / paste objects, move previews
+│   │   ├── content_stream.py  # pikepdf operator editing: marked content, Do,
+│   │   │                      # drawing-order insertion points
 │   │   └── selftest.py        # end-to-end check of a build (--self-test)
 │   └── ui/
 │       ├── main_window.py
@@ -294,12 +297,61 @@ contents stream, then `page.clean_contents(sanitize=True)` to drop unused resour
 - A shared form drawn from inside other content (not via a pure wrapper) is left in place,
   and the report says on which pages.
 
-### 4.7 Preferences, shortcuts, error reporting, packaging
+### 4.7 Moving, cutting, copying and pasting objects (`placement.py`)
+**Moving** works on the content itself, so moved objects stay real PDF content. They can
+still be edited, deleted and moved again, at full quality.
+1. On a temporary full copy of the page, everything except the targets is filtered out
+   (the glyph/image/path tests of §4.3 inverted, shadings dropped, clip paths kept).
+2. The targets are deleted from the real page (§4.3).
+3. The copy's content and resources become a Form XObject. Its `/BBox` is the visible
+   page box; its `/Matrix` is `ctm · Translate(dx, dy) · ctm⁻¹`, where `ctm` is MuPDF's
+   page transform (`pdf_page_transform`). That transform handles rotation and crop-box
+   offsets, which `page.transformation_matrix` gets wrong on rotated, cropped pages.
+4. **Stacking order:** a dry run counts the drawing events (glyphs, images, paths,
+   shadings) before the first target. `content_stream.drawing_insertion_point` maps that
+   count to an operator boundary outside any text object, at the page's base `q` depth.
+   The form is invoked there, after an inverse `cm` and a reset to the initial graphics
+   state (colours, line and text state, an ExtGState with `CA/ca 1`, `BM Normal`,
+   `SMask None`). If the counts don't add up (content that can't be counted), the form
+   goes on top.
+5. Forms carry a `/PDFEditorPlaced` marker. Moving the same objects again only changes
+   that form's `/Matrix`, so forms never nest. Forms left drawing nothing after a move or
+   delete are dropped.
+- A move is one undo step. Several pages in one move are handled page by page.
+- `placement.preview` renders the page without the targets, and the targets alone on a
+  transparent background, for the live drag preview. The document is not changed.
+
+**UI:**
+- Drag selected objects, or press on an unselected object and drag it. Shift keeps the
+  move horizontal or vertical; Esc cancels. The move is applied on release.
+- Arrow keys nudge the selection by 5 pt, Shift+arrow by 0.5 pt (Preferences ▸ Editing).
+  Nudges add up and are applied 0.7 s after the last key. Any command applies a pending
+  nudge first, and Undo stays enabled while one is pending.
+
+**Cut / copy / paste:**
+- A `Fragment` is a one-page PDF holding only the isolated objects, plus the page size,
+  the object boxes and their text.
+- The clipboard gets three things: the fragment (`application/x-pdfeditor-objects`), so
+  pastes work across windows; the plain text; and a PNG of the objects at 150 dpi, for
+  other applications.
+- Paste inserts the fragment's page and places it with the same form mechanism.
+  - On the page it came from, each paste steps 12 pt aside.
+  - From the context menu, it is centred on the clicked point.
+  - It is always kept on the page.
+- An image from another application is pasted at 96 dpi, fitted to 90% of the page.
+
+**Known limitations:**
+- Copy and cut take objects from one page at a time.
+- During a drag, the moved objects are drawn above everything; their real depth shows
+  after the drop.
+
+### 4.8 Preferences, shortcuts, error reporting, packaging
 **Preferences** (`ui/preferences.py`, Edit ▸ Preferences…, Ctrl+,): one `Preferences`
 dataclass, each field stored in QSettings (`view/zoom`, `edit/fit`, …); values that can't
 be read fall back to the defaults, numbers are clamped.
 - View: zoom when opening (fit width / fit page / 100%), thumbnails at start, background.
-- Editing: the "edited text is longer" mode (shared with the Edit menu), info label on/off.
+- Editing: the "edited text is longer" mode (shared with the Edit menu), info label on/off,
+  arrow-key and Shift+arrow-key move steps.
 - Memory: undo steps and undo memory (`DocumentSession.set_undo_limits`, applied at once),
   render cache size.
 - Saving: keep `name.pdf.bak` when overwriting (off), compact on save (on: `garbage=3`,
@@ -390,6 +442,15 @@ conflict: shown in red, OK disabled.
 - ✅ Preferences apply and persist; shortcut changes persist and conflicts are blocked;
   errors in slots and threads are logged and shown; a hard crash is reported on the next
   start. The AppImage passes `--self-test` and opens and renders a PDF under X11.
+
+### Between phases 6 and 7 — Move, cut, copy, paste (G9) ✔ done
+- Drag to move with a live preview, arrow / Shift+arrow nudging, cut / copy / paste
+  within a document, between windows, and with other applications (text and images out,
+  images in). See §4.7.
+- ✅ Moving everything on a page shifts its rendering exactly, on all four rotations.
+  Move-and-back renders pixel-identically on 7 fixtures, with stacking order kept.
+  Twelve repeated moves leave one form. Moved and pasted objects can be edited, moved and
+  deleted. Saved files pass `qpdf --check`, and images are not duplicated.
 
 ### Phase 7 (optional) — Paragraph editing (G7)
 
