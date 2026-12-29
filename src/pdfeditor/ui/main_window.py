@@ -12,12 +12,16 @@ from PySide6.QtWidgets import (
     QMainWindow, QMessageBox, QProgressDialog, QSpinBox, QSplitter, QStackedWidget,
 )
 
+from pdfeditor import __version__
 from pdfeditor.core import objects, pages, text_edit, watermarks
 from pdfeditor.core.objects import Kind, ObjectError, PageObject
 from pdfeditor.core.pages import PageError
 from pdfeditor.core.session import DocumentError, DocumentSession, PasswordRequired, SaveError
 from pdfeditor.ui.page_view import FitMode, PageView
 from pdfeditor.ui.dialogs.watermarks import WatermarkDialog
+from pdfeditor.ui import errors
+from pdfeditor.ui.preferences import MB, Preferences, PreferencesDialog
+from pdfeditor.ui.shortcuts import ShortcutManager, ShortcutsDialog, plain_label
 from pdfeditor.ui.thumbnails import ThumbnailPanel
 
 APP_NAME = "PDF Editor"
@@ -42,6 +46,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self._settings = settings if settings is not None else QSettings()
         self._session: DocumentSession | None = None
+        self.prefs = Preferences.load(self._settings)
 
         self.setWindowTitle(APP_NAME)
         self.resize(1200, 800)
@@ -64,9 +69,15 @@ class MainWindow(QMainWindow):
 
         self._create_actions()
         self._build_menus()
+        self.shortcuts = ShortcutManager(self._settings)
+        self._register_commands()
+        self.shortcuts.load()
         self._build_toolbar()
         self._build_statusbar()
         self._connect()
+        self.thumbnails_action.setChecked(self.prefs.view_thumbnails)
+        self.thumbnails.setVisible(self.prefs.view_thumbnails)
+        self.apply_preferences(self.prefs)
         self._update_ui()
 
     # ------------------------------------------------------------------ setup
@@ -102,7 +113,18 @@ class MainWindow(QMainWindow):
                                            "document-save-as")
         self.close_action = self._action("&Close", self.close_document, SK.Close,
                                          "document-close")
-        self.quit_action = self._action("&Quit", self.close, SK.Quit, "application-exit")
+        self.quit_action = self._action(
+            "&Quit", self.close,
+            SK.Quit if QKeySequence.keyBindings(SK.Quit) else "Ctrl+Q",
+            "application-exit")
+        self.preferences_action = self._action(
+            "&Preferences…", self.preferences_dialog, "Ctrl+,", "preferences-system")
+        self.shortcuts_action = self._action(
+            "&Keyboard Shortcuts…", self.shortcuts_dialog, None, "preferences-desktop-keyboard")
+        # Help
+        self.about_action = self._action("&About PDF Editor", self.about_dialog, None,
+                                         "help-about")
+        self.log_folder_action = self._action("Open &Log Folder", errors.open_log_folder)
 
         # Edit
         self.undo_action = self._action("&Undo", self.undo, SK.Undo, "edit-undo")
@@ -127,7 +149,7 @@ class MainWindow(QMainWindow):
         labels = {text_edit.Fit.KEEP: "&Keep Length (May Run Over)",
                   text_edit.Fit.SHRINK: "&Shrink Font to Fit",
                   text_edit.Fit.CONDENSE: "&Condense to Fit"}
-        saved = self._settings.value("edit/fit", text_edit.Fit.KEEP.value)
+        saved = self.prefs.edit_fit
         for fit, label in labels.items():
             action = QAction(label, self, checkable=True)
             action.setChecked(fit.value == saved)
@@ -239,6 +261,9 @@ class MainWindow(QMainWindow):
         edit_menu.addSeparator()
         edit_menu.addAction(self.select_all_action)
         edit_menu.addAction(self.deselect_action)
+        edit_menu.addSeparator()
+        edit_menu.addAction(self.preferences_action)
+        edit_menu.addAction(self.shortcuts_action)
 
         pages_menu = bar.addMenu("&Pages")
         for group in ((self.delete_pages_action,),
@@ -266,6 +291,12 @@ class MainWindow(QMainWindow):
         go_menu.addSeparator()
         go_menu.addAction(self.go_to_action)
 
+        help_menu = bar.addMenu("&Help")
+        help_menu.addAction(self.shortcuts_action)
+        help_menu.addAction(self.log_folder_action)
+        help_menu.addSeparator()
+        help_menu.addAction(self.about_action)
+
         # Right-click menu on the thumbnails (delete_pages_action is already there).
         for action in (self.rotate_left_action,
                        self.rotate_right_action, self.move_up_action, self.move_down_action,
@@ -278,6 +309,40 @@ class MainWindow(QMainWindow):
             self.select_all_action])
 
         self._rebuild_recent_menu()
+
+    def _register_commands(self) -> None:
+        """Every named action, labelled by its menu, for the shortcuts dialog."""
+        names = {id(v): k.removesuffix("_action") for k, v in vars(self).items()
+                 if k.endswith("_action") and isinstance(v, QAction)}
+        labels: dict[int, str] = {}
+
+        def walk(menu, path):
+            for action in menu.actions():
+                if action.menu() is not None:
+                    walk(action.menu(), path + [plain_label(action.text())])
+                elif id(action) in names and id(action) not in labels:
+                    labels[id(action)] = " ▸ ".join(path + [plain_label(action.text())])
+
+        for top in self.menuBar().actions():
+            if top.menu() is not None:
+                walk(top.menu(), [plain_label(top.text())])
+        for key, value in vars(self).items():
+            if id(value) not in names:
+                continue
+            local = value.shortcutContext() == Qt.ShortcutContext.WidgetWithChildrenShortcut
+            scope = None
+            if local:
+                scope = self.page_view if value in self.page_view.actions() else self.thumbnails
+            self.shortcuts.register(names[id(value)],
+                                    labels.get(id(value), plain_label(value.text())),
+                                    value, scope)
+
+    def shortcuts_dialog(self) -> bool:
+        dialog = ShortcutsDialog(self.shortcuts, self)
+        if not self._run_dialog(dialog):
+            return False
+        self.shortcuts.save(dialog.mapping)
+        return True
 
     def _build_toolbar(self) -> None:
         tb = self.addToolBar("Main")
@@ -358,7 +423,9 @@ class MainWindow(QMainWindow):
         self._session = opened
         self.thumbnails.set_session(opened)
         self._stack.setCurrentWidget(self._splitter)
+        opened.set_undo_limits(self.prefs.memory_undoSteps, self.prefs.memory_undoMB * MB)
         self.page_view.set_session(opened)
+        self._apply_open_zoom()
         self._add_recent(path)
         self._update_ui()
         return True
@@ -435,7 +502,8 @@ class MainWindow(QMainWindow):
     def _save_to(self, path: Path | None) -> bool:
         self.commit_text_edit()
         try:
-            self._session.save(path)
+            self._session.save(path, backup=self.prefs.save_backup,
+                               compact=self.prefs.save_compact)
         except SaveError as exc:
             self._show_error("Save failed", str(exc))
             return False
@@ -446,6 +514,56 @@ class MainWindow(QMainWindow):
         self._update_ui()
         self.statusBar().showMessage(f"Saved {self._session.path.name}", 3000)
         return True
+
+    # ------------------------------------------------------------ preferences
+
+    def preferences_dialog(self) -> bool:
+        dialog = PreferencesDialog(self.prefs, self)
+        if not self._run_dialog(dialog):
+            return False
+        prefs = dialog.preferences
+        prefs.save(self._settings)
+        self.apply_preferences(prefs)
+        return True
+
+    def about_dialog(self) -> None:
+        report = errors.environment_report()
+        box = QMessageBox(QMessageBox.Icon.NoIcon, f"About {APP_NAME}", "", parent=self)
+        box.setIconPixmap(QApplication.windowIcon().pixmap(64, 64))
+        box.setText(f"<h3>{APP_NAME} {__version__}</h3>"
+                    "<p>Edit text in place, delete images and pages, and remove "
+                    "watermarks in PDF files.</p>"
+                    "<p>Free software under the GNU Affero General Public License, "
+                    "version 3 or later.</p>")
+        box.setInformativeText(report.replace("\n", "<br>"))
+        box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        box.setDetailedText(report)   # selectable, for copying into a bug report
+        box.addButton(QMessageBox.StandardButton.Close)
+        self._run_dialog(box)
+
+    def _run_dialog(self, dialog: QDialog) -> bool:
+        """Show a modal dialog; True if accepted (tests replace this)."""
+        return dialog.exec() == QDialog.DialogCode.Accepted
+
+    def apply_preferences(self, prefs: Preferences) -> None:
+        """Use ``prefs`` from now on (the zoom and thumbnail ones apply on open/start)."""
+        self.prefs = prefs
+        self.page_view.set_background(prefs.view_background)
+        self.page_view.set_cache_budget(prefs.memory_cacheMB * MB)
+        self.page_view.show_edit_info = prefs.edit_showInfo
+        fit = text_edit.Fit(prefs.edit_fit)
+        self.fit_actions[fit].setChecked(True)
+        if self._session is not None:
+            self._session.set_undo_limits(prefs.memory_undoSteps, prefs.memory_undoMB * MB)
+            self._update_ui()  # undo steps may have been dropped
+
+    def _apply_open_zoom(self) -> None:
+        if self.prefs.view_zoom == "page":
+            self.page_view.set_fit_mode(FitMode.PAGE)
+        elif self.prefs.view_zoom == "actual":
+            self.page_view.set_zoom(1.0)
+        else:
+            self.page_view.set_fit_mode(FitMode.WIDTH)
 
     # ---------------------------------------------------------------- editing
 
@@ -472,7 +590,8 @@ class MainWindow(QMainWindow):
         return next(f for f, a in self.fit_actions.items() if a.isChecked())
 
     def _set_fit(self, fit: text_edit.Fit) -> None:
-        self._settings.setValue("edit/fit", fit.value)
+        self.prefs.edit_fit = fit.value
+        self._settings.setValue(Preferences.key("edit_fit"), fit.value)
         self.fit_actions[fit].setChecked(True)
         if self._editing is not None:
             self._update_edit_plan()
@@ -549,6 +668,10 @@ class MainWindow(QMainWindow):
             self._show_error("Could not edit text", str(exc))
             self._update_ui()
             return False
+        except BaseException:
+            QApplication.restoreOverrideCursor()
+            self._update_ui()
+            raise
         QApplication.restoreOverrideCursor()
         self._after_edit(None)
         edited = self._line_at(obj.page, line)

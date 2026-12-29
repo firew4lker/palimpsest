@@ -1,0 +1,93 @@
+"""``pdfeditor --self-test``: check that a build (e.g. the AppImage) works end to end.
+
+Creates a small PDF, then opens it, edits text in the original and in a fallback font,
+deletes an image and a page, saves, and reads the result back. Prints one line per check;
+returns 0 if all pass. Uses no Qt, so it shows what the PDF/font stack can do on its own.
+"""
+
+from __future__ import annotations
+
+import tempfile
+import traceback
+from collections.abc import Callable
+from pathlib import Path
+
+import pymupdf
+
+from pdfeditor.core import objects, pages, text_edit
+from pdfeditor.core.session import DocumentSession
+
+
+def _make_pdf(path: Path) -> None:
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((72, 100), "Self test line", fontsize=14, fontname="helv")
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 8, 8), False)
+    pix.set_rect(pix.irect, (200, 40, 40))
+    page.insert_image(pymupdf.Rect(72, 150, 136, 214), pixmap=pix)
+    doc.new_page().insert_text((72, 100), "Second page", fontsize=14)
+    doc.save(path)
+
+
+def run(folder: Path | None = None, out: Callable[[str], None] = print) -> int:
+    folder = Path(folder or tempfile.mkdtemp(prefix="pdfeditor-selftest-"))
+    source, saved = folder / "selftest.pdf", folder / "selftest-edited.pdf"
+    failures = 0
+    state: dict = {}
+
+    def check(name: str, step: Callable[[], object]) -> None:
+        nonlocal failures
+        try:
+            detail = step()
+            out(f"ok    {name}" + (f" ({detail})" if detail else ""))
+        except Exception:  # noqa: BLE001 - report every failure and keep going
+            failures += 1
+            out(f"FAIL  {name}\n" + traceback.format_exc())
+
+    def find(session, text):
+        return next(o for o in objects.text_objects(session, 0) if o.text == text)
+
+    def open_doc():
+        _make_pdf(source)
+        state["s"] = DocumentSession.open(source)
+        return f"{state['s'].page_count} pages"
+
+    def edit_same_font():
+        s = state["s"]
+        text_edit.replace_text(s, find(s, "Self test line"), "Self test passed")
+        assert "Self test passed" in s.doc[0].get_text()
+
+    def edit_fallback():
+        s = state["s"]
+        plan = text_edit.replace_text(s, find(s, "Self test passed"), "Self test ΑΒΓ ✓")
+        assert "Self test ΑΒΓ ✓" in s.doc[0].get_text(), s.doc[0].get_text()
+        return "fallback: " + ", ".join(plan.substitutes)
+
+    def delete_image():
+        s = state["s"]
+        image = objects.image_objects(s, 0)[0]
+        objects.delete_objects(s, [image])
+        assert not s.doc[0].get_images()
+
+    def delete_page():
+        pages.delete_pages(state["s"], [1])
+        assert state["s"].page_count == 1
+
+    def save_and_reopen():
+        state["s"].save(saved)
+        state["s"].close()
+        with pymupdf.open(saved) as doc:
+            assert doc.page_count == 1
+            assert "Self test ΑΒΓ ✓" in doc[0].get_text()
+            doc[0].get_pixmap(dpi=72)
+        return str(saved)
+
+    for name, step in [("open", open_doc), ("edit text, same font", edit_same_font),
+                       ("edit text, fallback font", edit_fallback),
+                       ("delete image", delete_image), ("delete page", delete_page),
+                       ("save and reopen", save_and_reopen)]:
+        check(name, step)
+        if failures and name == "open":
+            break
+    out("self-test passed" if not failures else f"self-test FAILED ({failures})")
+    return 1 if failures else 0

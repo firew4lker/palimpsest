@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import itertools
 import os
+import shutil
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -96,6 +97,8 @@ class DocumentSession:
         self._saved_state = 0    # id of the state that matches the file on disk
         self._in_edit = False
         self._cache: dict[object, object] = {}
+        self.max_undo_steps = MAX_UNDO_STEPS
+        self.undo_budget_bytes = UNDO_BUDGET_BYTES
         self._refresh_sizes()
 
     @classmethod
@@ -219,24 +222,35 @@ class DocumentSession:
         self._doc = doc
         self._refresh_sizes()
 
+    def set_undo_limits(self, max_steps: int, budget_bytes: int) -> None:
+        """Change the undo limits (oldest steps are dropped at once if over)."""
+        self.max_undo_steps = max(1, int(max_steps))
+        self.undo_budget_bytes = max(1, int(budget_bytes))
+        self._enforce_budget()
+
     def _enforce_budget(self) -> None:
         """Drop the oldest undo steps beyond the step and memory limits (keep ≥ 1)."""
         def total() -> int:
             return sum(len(s.data) for s in self._undo + self._redo)
 
-        while len(self._undo) > MAX_UNDO_STEPS:
+        while len(self._undo) > self.max_undo_steps:
             self._undo.pop(0)
-        while len(self._undo) > 1 and total() > UNDO_BUDGET_BYTES:
+        while len(self._undo) > 1 and total() > self.undo_budget_bytes:
             self._undo.pop(0)
 
     # ------------------------------------------------------------------- saving
 
-    def save(self, path: str | Path | None = None) -> None:
+    def save(self, path: str | Path | None = None, *, backup: bool = False,
+             compact: bool = True) -> None:
         """Save to ``path`` (default: the current file), keeping any encryption.
 
         Writes a temporary file next to the target and renames it into place, so
         a failed save never damages the existing file. Unused objects (deleted
-        pages and images) are garbage-collected from the output.
+        pages and images) are always removed from the output.
+
+        ``backup``: before overwriting an existing file, keep it as ``<name>.bak``.
+        ``compact``: also merge duplicate objects and compress streams (smaller,
+        slower); otherwise streams are written as they are.
         """
         target = Path(path) if path is not None else self.path
         target = target.expanduser().resolve()
@@ -248,9 +262,12 @@ class DocumentSession:
         os.close(fd)
         tmp = Path(tmp_name)
         try:
-            self._doc.save(tmp, garbage=3, deflate=True, encryption=pymupdf.PDF_ENCRYPT_KEEP)
+            self._doc.save(tmp, garbage=3 if compact else 1, deflate=compact,
+                           encryption=pymupdf.PDF_ENCRYPT_KEEP)
             if target.exists():
                 os.chmod(tmp, target.stat().st_mode & 0o7777)
+                if backup:
+                    shutil.copy2(target, backup_path(target))
             else:
                 os.chmod(tmp, 0o666 & ~_umask())
             os.replace(tmp, target)
@@ -269,6 +286,11 @@ class DocumentSession:
 
     def close(self) -> None:
         self._doc.close()
+
+
+def backup_path(path: Path) -> Path:
+    """Where ``save(backup=True)`` keeps the previous version of ``path``."""
+    return path.with_name(path.name + ".bak")
 
 
 def _umask() -> int:

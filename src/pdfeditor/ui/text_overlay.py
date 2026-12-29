@@ -154,10 +154,12 @@ class TextOverlay(QGraphicsObject):
         self.proxy.setFocus(Qt.FocusReason.OtherFocusReason)
         self.editor.setFocus(Qt.FocusReason.OtherFocusReason)
 
+    show_info = True  # False: only problems are shown above the editor
+
     def show_plan(self, plan: Plan | None, problem: str = "") -> None:
         if problem:
             message = "⚠ " + problem
-        elif plan is None:
+        elif plan is None or not self.show_info:
             message = ""
         else:
             parts = []

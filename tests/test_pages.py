@@ -184,8 +184,8 @@ def test_failed_edit_restores_document(ten):
     assert not ten.modified
 
 
-def test_undo_budget_keeps_at_least_one_step(ten, monkeypatch):
-    monkeypatch.setattr(session_module, "UNDO_BUDGET_BYTES", 1)
+def test_undo_budget_keeps_at_least_one_step(ten):
+    ten.set_undo_limits(100, 1)
     for _ in range(3):
         pages.rotate_pages(ten, [0], 90)
     assert ten.can_undo
@@ -193,8 +193,8 @@ def test_undo_budget_keeps_at_least_one_step(ten, monkeypatch):
     assert not ten.can_undo
 
 
-def test_undo_step_limit(ten, monkeypatch):
-    monkeypatch.setattr(session_module, "MAX_UNDO_STEPS", 2)
+def test_undo_step_limit(ten):
+    ten.set_undo_limits(2, session_module.UNDO_BUDGET_BYTES)
     for _ in range(4):
         pages.rotate_pages(ten, [0], 90)
     ten.undo(); ten.undo()
@@ -277,3 +277,11 @@ def test_failed_save_keeps_original(ten, tmp_path):
         os.chmod(ten.path.parent, 0o700)
     assert labels_of(ten.path) == numbered(*ALL)
     assert ten.modified
+
+
+def test_lowering_undo_limits_drops_oldest_steps_at_once(ten):
+    for _ in range(4):
+        pages.rotate_pages(ten, [0], 90)
+    ten.set_undo_limits(1, session_module.UNDO_BUDGET_BYTES)
+    ten.undo()
+    assert not ten.can_undo

@@ -31,6 +31,28 @@ manual inspection:
 .venv/bin/python tests/fixtures/make_fixtures.py
 ```
 
+## Build the AppImage
+
+```bash
+.venv/bin/pip install -e ".[package]"
+./packaging/build_appimage.sh
+```
+
+This writes `dist/PDF-Editor-<version>-x86_64.AppImage`. The first build downloads
+`appimagetool` and the AppImage runtime from the official AppImage GitHub releases into
+`build/tools/`. The AppImage bundles the system's Qt and Python libraries, so it runs on
+distributions at least as new as the one it was built on (build on an older distribution
+for wider compatibility). Check a build with:
+
+```bash
+./dist/PDF-Editor-0.1.0-x86_64.AppImage --self-test
+```
+
+## Troubleshooting
+
+Unexpected errors are shown in a dialog with a report to copy, and logged to
+`~/.local/state/pdfeditor/PDF Editor/pdfeditor.log` (Help ▸ Open Log Folder).
+
 ## License
 
 AGPL-3.0-or-later (required by PyMuPDF).

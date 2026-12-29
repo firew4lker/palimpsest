@@ -132,6 +132,8 @@ class PageView(QGraphicsView):
         # index -> (scale, pixmap); most recently used last.
         self._cache: OrderedDict[int, tuple[float, QPixmap]] = OrderedDict()
         self._cache_bytes = 0
+        self.cache_budget = CACHE_BUDGET_BYTES
+        self.show_edit_info = True  # font/length label above the text editor
         self.render_count = 0  # number of page renders done (for tests/diagnostics)
 
         self._render_timer = QTimer(self)
@@ -439,6 +441,7 @@ class PageView(QGraphicsView):
         self._set_hover(None)
         page = self._session.doc[obj.page]
         overlay = TextOverlay(line, page, self._items[obj.page], cursor)
+        overlay.show_info = self.show_edit_info
         self._text_overlay = overlay
         for item in self._selection_items:
             item.setVisible(False)  # the editor shows what is being edited
@@ -629,7 +632,18 @@ class PageView(QGraphicsView):
             self._cache_bytes -= _pixmap_bytes(old[1])
         self._cache[index] = (scale, pixmap)
         self._cache_bytes += _pixmap_bytes(pixmap)
-        while self._cache_bytes > CACHE_BUDGET_BYTES and len(self._cache) > 1:
+        self._trim_cache()
+
+    def set_cache_budget(self, budget_bytes: int) -> None:
+        """Memory for rendered pages; pages beyond it are dropped (oldest first)."""
+        self.cache_budget = max(1, int(budget_bytes))
+        self._trim_cache()
+
+    def set_background(self, color: str | QColor) -> None:
+        self.setBackgroundBrush(QColor(color))
+
+    def _trim_cache(self) -> None:
+        while self._cache_bytes > self.cache_budget and len(self._cache) > 1:
             evicted, (_s, evicted_pixmap) = self._cache.popitem(last=False)
             self._cache_bytes -= _pixmap_bytes(evicted_pixmap)
             self._items[evicted].pixmap = None

@@ -1,0 +1,96 @@
+# PyInstaller spec for the AppImage build (see packaging/build_appimage.sh).
+# Build: pyinstaller --noconfirm --distpath build/dist --workpath build/pyinstaller \
+#            packaging/pdfeditor.spec
+import re
+import subprocess
+from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_submodules
+
+ROOT = Path(SPECPATH).parent
+SRC = ROOT / "src"
+
+# fontTools imports its table modules lazily, by name.
+hidden = (collect_submodules("fontTools.ttLib.tables")
+          + ["fontTools.subset", "fontTools.cffLib", "fontTools.agl", "fontTools.misc.eexec"])
+
+# Qt modules the app doesn't use (keeps the AppImage much smaller).
+unused_qt = ["Qt3DAnimation", "Qt3DCore", "Qt3DExtras", "Qt3DInput", "Qt3DLogic",
+             "Qt3DRender", "QtBluetooth", "QtCharts", "QtDataVisualization", "QtDesigner",
+             "QtGraphs", "QtHelp", "QtLocation", "QtMultimedia", "QtMultimediaWidgets",
+             "QtNetworkAuth", "QtNfc", "QtOpenGL", "QtOpenGLWidgets", "QtPdf", "QtPdfWidgets",
+             "QtPositioning", "QtQml", "QtQuick", "QtQuick3D", "QtQuickControls2",
+             "QtQuickWidgets", "QtRemoteObjects", "QtScxml", "QtSensors", "QtSerialBus",
+             "QtSerialPort", "QtSpatialAudio", "QtSql", "QtStateMachine", "QtTest",
+             "QtTextToSpeech", "QtUiTools", "QtWebChannel", "QtWebEngineCore",
+             "QtWebEngineQuick", "QtWebEngineWidgets", "QtWebSockets", "QtWebView",
+             "QtHttpServer", "QtCanvasPainter"]
+
+a = Analysis(
+    [str(ROOT / "packaging" / "launcher.py")],
+    pathex=[str(SRC)],
+    datas=[(str(SRC / "pdfeditor" / "resources"), "pdfeditor/resources")],
+    hiddenimports=hidden,
+    # Optional imports of the libraries (found because the venv sees system
+    # site-packages); none are used by the editor.
+    excludes=["tkinter", "pytest", "numpy", "PIL", "matplotlib", "IPython", "scipy",
+              "pandas", "sphinx", "alabaster", "babel", "docutils", "jinja2", "Cython",
+              "sqlalchemy", "greenlet", "yaml", "psutil", "cryptography", "bcrypt",
+              "brotlicffi", "cchardet", "certifi", "sympy", "pygments", "jaraco",
+              "setuptools", "pkg_resources", "lxml.html", "lxml.isoschematron",
+              *[f"PySide6.{m}" for m in unused_qt]],
+    noarchive=False,
+)
+
+# Qt plugins: keep what a desktop editor needs (X11/Wayland, SVG/JPEG icons, input
+# methods for typing other scripts); drop the host's KDE/GTK integration (it pulls in
+# the whole KDE Frameworks) and image formats the editor never reads.
+KEEP_PLUGINS = {
+    "platforms": {"libqxcb.so", "libqwayland.so", "libqoffscreen.so", "libqminimal.so"},
+    "imageformats": {"libqsvg.so", "libqjpeg.so", "libqgif.so", "libqico.so"},
+    "iconengines": {"libqsvgicon.so"},
+    "platforminputcontexts": {"libcomposeplatforminputcontextplugin.so",
+                              "libibusplatforminputcontextplugin.so"},
+    "xcbglintegrations": None, "wayland-shell-integration": None,
+    "wayland-decoration-client": None, "wayland-graphics-integration-client": None,
+}
+
+
+def wanted(entry):
+    dest = entry[0].replace("\\", "/")
+    marker = "PySide6/Qt/plugins/"
+    if marker not in dest:
+        return True
+    group, _, name = dest.split(marker, 1)[1].partition("/")
+    if group not in KEEP_PLUGINS:
+        return False
+    keep = KEEP_PLUGINS[group]
+    return keep is None or name in keep
+
+
+def needed(path):
+    """Shared libraries an ELF file links against (DT_NEEDED)."""
+    out = subprocess.run(["readelf", "-d", path], capture_output=True, text=True).stdout
+    return re.findall(r"\(NEEDED\)\s+Shared library: \[([^\]]+)\]", out)
+
+
+def prune_libraries(binaries):
+    """Drop top-level shared libraries that only the dropped plugins needed."""
+    top = {b[0]: b for b in binaries if "/" not in b[0].replace("\\", "/")}
+    roots = [b for b in binaries if b[0] not in top or b[0].startswith("libpython")]
+    keep, todo = set(), [b[1] for b in roots]
+    while todo:
+        for lib in needed(todo.pop()):
+            if lib in top and lib not in keep:
+                keep.add(lib)
+                todo.append(top[lib][1])
+    return [b for b in binaries if b[0] not in top or b[0] in keep
+            or b[0].startswith("libpython")]
+
+
+a.binaries = prune_libraries([b for b in a.binaries if wanted(b)])
+a.datas = [d for d in a.datas if wanted(d)]
+pyz = PYZ(a.pure)
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="pdfeditor",
+          console=False, strip=False, upx=False)
+coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="pdfeditor")

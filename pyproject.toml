@@ -18,12 +18,16 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+package = ["pyinstaller>=6.10"]
 
 [project.gui-scripts]
 pdfeditor = "pdfeditor.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+pdfeditor = ["resources/*.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
