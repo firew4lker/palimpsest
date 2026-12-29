@@ -9,9 +9,9 @@ from PySide6.QtWidgets import (
     QPushButton, QSplitter, QVBoxLayout, QWidget,
 )
 
-from pdfeditor.core import watermarks
-from pdfeditor.core.session import DocumentSession, RenderedPage
-from pdfeditor.core.watermarks import Candidate
+from palimpsest.core import watermarks
+from palimpsest.core.session import DocumentSession, RenderedPage
+from palimpsest.core.watermarks import Candidate
 
 PREVIEW_SIZE = QSize(300, 400)
 HIGHLIGHT = QColor(255, 80, 0)

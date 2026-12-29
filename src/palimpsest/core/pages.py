@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pymupdf
 
-from pdfeditor.core.session import PDF_ERRORS, DocumentSession, SaveError, open_pdf
+from palimpsest.core.session import PDF_ERRORS, DocumentSession, SaveError, open_pdf
 
 
 class PageError(ValueError):

@@ -30,12 +30,12 @@ from enum import Enum
 
 import pymupdf
 
-from pdfeditor.core import objects as O
-from pdfeditor.core import text_edit as TE
-from pdfeditor.core.fonts import FontError
-from pdfeditor.core.objects import PageObject
-from pdfeditor.core.session import DocumentSession
-from pdfeditor.core.text_edit import Glyph, Line, TextEditError, _Out
+from palimpsest.core import objects as O
+from palimpsest.core import text_edit as TE
+from palimpsest.core.fonts import FontError
+from palimpsest.core.objects import PageObject
+from palimpsest.core.session import DocumentSession
+from palimpsest.core.text_edit import Glyph, Line, TextEditError, _Out
 
 SIZE_RATIO = 0.15          # lines of one paragraph differ in size by at most 15%
 PITCH_RANGE = (0.9, 2.2)   # baseline distance, in font sizes

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtGui import QImage, QPixmap
 
-from pdfeditor.core.session import DocumentSession
+from palimpsest.core.session import DocumentSession
 
 
 def render_pixmap(session: DocumentSession, index: int, scale: float) -> QPixmap:

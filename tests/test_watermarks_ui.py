@@ -5,8 +5,8 @@ from PySide6.QtCore import Qt
 
 from fixtures.make_fixtures import WATERMARK_PAGES
 from helpers import copy_fixture
-from pdfeditor.core import watermarks as W
-from pdfeditor.ui.dialogs.watermarks import WatermarkDialog
+from palimpsest.core import watermarks as W
+from palimpsest.ui.dialogs.watermarks import WatermarkDialog
 
 
 @pytest.fixture

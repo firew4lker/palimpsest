@@ -1,7 +1,7 @@
 """Error reporting: a log file, a dialog for unexpected errors, and crash detection.
 
-* Everything logged goes to ``pdfeditor.log`` in the state folder
-  (``~/.local/state/pdfeditor/PDF Editor``), rotated at 1 MB.
+* Everything logged goes to ``palimpsest.log`` in the state folder
+  (``~/.local/state/palimpsest/Palimpsest``), rotated at 1 MB.
 * An uncaught Python exception (in a slot, a timer, a thread) is logged and shown in a
   dialog with a copyable report, instead of being lost on the terminal.
 * A hard crash (segfault in a C library) is written to ``crash.log`` by
@@ -26,10 +26,10 @@ from PySide6.QtWidgets import (
     QStyle, QVBoxLayout,
 )
 
-from pdfeditor import __version__
+from palimpsest import __version__
 
-log = logging.getLogger("pdfeditor")
-LOG_NAME = "pdfeditor.log"
+log = logging.getLogger("palimpsest")
+LOG_NAME = "palimpsest.log"
 CRASH_NAME = "crash.log"
 
 
@@ -47,7 +47,7 @@ def environment_report() -> str:
     import PySide6
     from PySide6 import QtCore
 
-    lines = [f"PDF Editor {__version__}",
+    lines = [f"Palimpsest {__version__}",
              f"Python {platform.python_version()} ({platform.python_implementation()})",
              f"Qt {QtCore.qVersion()}, PySide6 {PySide6.__version__}",
              f"PyMuPDF {pymupdf.VersionBind}, MuPDF {pymupdf.VersionFitz}"]
@@ -232,7 +232,7 @@ class ErrorReporter:
         if not crash:
             return False
         log.warning("The previous run crashed:\n%s", crash)
-        message = ("<b>PDF Editor closed unexpectedly last time.</b><br><br>"
+        message = ("<b>Palimpsest closed unexpectedly last time.</b><br><br>"
                    "If you were editing a file, its last saved version is unchanged. "
                    "If you report this problem, please include the report "
                    "(<i>Copy Report</i>).")

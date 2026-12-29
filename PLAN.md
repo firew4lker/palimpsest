@@ -1,4 +1,4 @@
-# PDF Editor — Project Plan
+# Palimpsest — Project Plan
 
 A focused, open-source (AGPL-3.0) PDF editor for Linux, inspired by Master PDF Editor 4,
 covering only the editing features that matter for this project.
@@ -102,13 +102,13 @@ other than in an operation", and later phases depend on text extraction.
 
 ### Folder layout
 ```
-PDF Editor/
+PDF Editor/                     # the repository folder
 ├── PLAN.md
 ├── pyproject.toml
-├── src/pdfeditor/
-│   ├── __main__.py            # `python -m pdfeditor file.pdf`
+├── src/palimpsest/
+│   ├── __main__.py            # `python -m palimpsest file.pdf`
 │   ├── app.py                 # QApplication setup, --version, --self-test
-│   ├── resources/pdfeditor.svg  # app icon
+│   ├── resources/palimpsest.svg  # app icon
 │   ├── core/
 │   │   ├── session.py         # DocumentSession, commands, undo/redo
 │   │   ├── pages.py           # delete / move / rotate / insert pages
@@ -379,7 +379,7 @@ still be edited, deleted and moved again, at full quality.
 **Cut / copy / paste:**
 - A `Fragment` is a one-page PDF holding only the isolated objects, plus the page size,
   the object boxes and their text.
-- The clipboard gets three things: the fragment (`application/x-pdfeditor-objects`), so
+- The clipboard gets three things: the fragment (`application/x-palimpsest-objects`), so
   pastes work across windows; the plain text; and a PNG of the objects at 150 dpi, for
   other applications.
 - Paste inserts the fragment's page and places it with the same form mechanism.
@@ -413,7 +413,7 @@ window-wide command and any other command, or by two commands of the same panel,
 conflict: shown in red, OK disabled.
 
 **Error reporting** (`ui/errors.py`):
-- Log: `~/.local/state/pdfeditor/PDF Editor/pdfeditor.log`, rotated at 1 MB × 3; the
+- Log: `~/.local/state/palimpsest/Palimpsest/palimpsest.log`, rotated at 1 MB × 3; the
   start line records all library versions.
 - Uncaught exceptions (`sys.excepthook`, `threading.excepthook`; PySide6 routes slot
   exceptions there) are logged and shown in a dialog: the error, a note that the
@@ -425,16 +425,16 @@ conflict: shown in red, OK disabled.
 - Help ▸ About lists the versions of every library, for bug reports.
 
 **Packaging** (`packaging/`):
-- `build_appimage.sh`: PyInstaller (one folder) from `pdfeditor.spec`, an AppDir with
+- `build_appimage.sh`: PyInstaller (one folder) from `palimpsest.spec`, an AppDir with
   `AppRun`, desktop entry, icon and AppStream metadata, packed by `appimagetool` with the
   type-2 runtime (both downloaded once into `build/tools/`). Output:
-  `dist/PDF-Editor-<version>-x86_64.AppImage`, about 125 MB.
+  `dist/Palimpsest-<version>-x86_64.AppImage`, about 125 MB.
 - The spec leaves out unused Qt modules, Qt plugins other than X11/Wayland, SVG/JPEG/GIF/
   ICO, input methods (compose, IBus), and the host's KDE/GTK theme plugins; then drops every
   bundled library that no remaining binary needs (DT_NEEDED closure via `readelf`). Python
   packages visible only through the venv's system site-packages (scipy, pandas, sphinx…)
   are excluded.
-- `pdfeditor --self-test` checks a build end to end without Qt: open, edit text in the
+- `palimpsest --self-test` checks a build end to end without Qt: open, edit text in the
   original and a fallback font, delete an image and a page, save, reopen.
 
 **Known limitations:**
@@ -451,7 +451,7 @@ conflict: shown in red, OK disabled.
 - venv, `pyproject.toml`, package skeleton, `.gitignore`, git repo, pytest running.
 - Fixture generator creating test PDFs: plain text, subset fonts, images, shared logo
   images, every watermark type in §4.6, rotated pages, an encrypted file.
-- ✅ `pytest` passes; `python -m pdfeditor` opens an empty window.
+- ✅ `pytest` passes; `python -m palimpsest` opens an empty window.
 
 ### Phase 1 — Viewer (G1) ✔ done
 - Open file (dialog, command line, drag & drop), continuous scroll, zoom (fit width, fit

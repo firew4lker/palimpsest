@@ -23,17 +23,17 @@ from dataclasses import dataclass, field
 
 import pymupdf
 
-from pdfeditor.core import content_stream as cs
-from pdfeditor.core import objects as O
-from pdfeditor.core.content_filter import filter_page, page_transform, pdf_to_page
-from pdfeditor.core.objects import Kind, ObjectError, PageObject
-from pdfeditor.core.session import DocumentSession
-from pdfeditor.core.text_edit import _add_resource
+from palimpsest.core import content_stream as cs
+from palimpsest.core import objects as O
+from palimpsest.core.content_filter import filter_page, page_transform, pdf_to_page
+from palimpsest.core.objects import Kind, ObjectError, PageObject
+from palimpsest.core.session import DocumentSession
+from palimpsest.core.text_edit import _add_resource
 
 PLACED_KEY = "PDFEditorPlaced"      # on forms we placed: JSON of what they hold
 MATCH_TOLERANCE = 1.0               # points, finding objects again after a change
 PASTE_STEP = 12.0                   # points, offset of a paste over its original
-MIME_TYPE = "application/x-pdfeditor-objects"
+MIME_TYPE = "application/x-palimpsest-objects"
 
 
 @dataclass

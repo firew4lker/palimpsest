@@ -24,13 +24,13 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QListView, QStyle, QStyledItemDelegate, QStyleOptionViewItem,
 )
 
-from pdfeditor.core.session import DocumentSession
-from pdfeditor.ui.imaging import render_pixmap
+from palimpsest.core.session import DocumentSession
+from palimpsest.ui.imaging import render_pixmap
 
 THUMB_SIZE = QSize(120, 160)   # logical pixels; a page is fitted inside this box
 CELL_PADDING = 8
 LABEL_HEIGHT = 20
-PAGES_MIME = "application/x-pdfeditor-pages"
+PAGES_MIME = "application/x-palimpsest-pages"
 CELL_SIZE = QSize(THUMB_SIZE.width() + 2 * CELL_PADDING,
                   THUMB_SIZE.height() + 2 * CELL_PADDING + LABEL_HEIGHT)
 

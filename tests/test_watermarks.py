@@ -9,9 +9,9 @@ import pytest
 
 from fixtures.make_fixtures import WATERMARK_PAGES, _text_doc
 from helpers import copy_fixture
-from pdfeditor.core import watermarks as W
-from pdfeditor.core.session import DocumentSession
-from pdfeditor.core.watermarks import Source
+from palimpsest.core import watermarks as W
+from palimpsest.core.session import DocumentSession
+from palimpsest.core.watermarks import Source
 
 WATERMARK_FIXTURES = {
     "wm_annotation": Source.ANNOTATION,

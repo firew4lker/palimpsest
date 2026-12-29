@@ -3,7 +3,7 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "pdfeditor"
+name = "palimpsest"
 version = "0.1.0"
 description = "A focused PDF editor for Linux: in-place text editing, image/page/watermark removal."
 readme = "README.md"
@@ -21,13 +21,13 @@ dev = ["pytest>=8"]
 package = ["pyinstaller>=6.10"]
 
 [project.gui-scripts]
-pdfeditor = "pdfeditor.app:main"
+palimpsest = "palimpsest.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-pdfeditor = ["resources/*.svg"]
+palimpsest = ["resources/*.svg"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -7,7 +7,7 @@ from PySide6.QtTest import QTest
 from conftest import settle
 from fixtures.make_fixtures import WATERMARK_PAGES
 from helpers import copy_fixture
-from pdfeditor.core.objects import Kind
+from palimpsest.core.objects import Kind
 
 
 @pytest.fixture

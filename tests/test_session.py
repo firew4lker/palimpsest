@@ -3,7 +3,7 @@
 import pytest
 
 from fixtures.make_fixtures import ENCRYPTED_USER_PW, MANY_PAGES_COUNT
-from pdfeditor.core.session import DocumentError, DocumentSession, PasswordRequired
+from palimpsest.core.session import DocumentError, DocumentSession, PasswordRequired
 
 
 def test_open_and_page_count(pdfs):

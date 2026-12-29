@@ -36,10 +36,10 @@ from enum import Enum
 import pikepdf
 import pymupdf
 
-from pdfeditor.core import content_stream as cs
-from pdfeditor.core import objects
-from pdfeditor.core.objects import Box, PageObject
-from pdfeditor.core.session import DocumentSession, RenderedPage
+from palimpsest.core import content_stream as cs
+from palimpsest.core import objects
+from palimpsest.core.objects import Box, PageObject
+from palimpsest.core.session import DocumentSession, RenderedPage
 
 REPEAT_SHARE = 0.5          # "on many pages": at least this share of pages...
 MIN_REPEAT_PAGES = 2        # ...and at least this many

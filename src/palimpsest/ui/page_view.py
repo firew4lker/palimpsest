@@ -41,13 +41,13 @@ from PySide6.QtWidgets import (
 
 import pymupdf
 
-from pdfeditor.core import objects, placement
-from pdfeditor.core.objects import Kind, ObjectError, PageObject
-from pdfeditor.core.session import DocumentSession
-from pdfeditor.core.text_edit import Line
-from pdfeditor.ui.imaging import render_pixmap
-from pdfeditor.core.paragraph import Paragraph
-from pdfeditor.ui.text_overlay import ParagraphOverlay, TextOverlay
+from palimpsest.core import objects, placement
+from palimpsest.core.objects import Kind, ObjectError, PageObject
+from palimpsest.core.session import DocumentSession
+from palimpsest.core.text_edit import Line
+from palimpsest.ui.imaging import render_pixmap
+from palimpsest.core.paragraph import Paragraph
+from palimpsest.ui.text_overlay import ParagraphOverlay, TextOverlay
 
 PAGE_GAP = 12.0                 # points between and around pages
 BASE_SCALE = 96 / 72            # screen pixels per point at 100% zoom

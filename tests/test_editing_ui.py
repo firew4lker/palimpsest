@@ -7,7 +7,7 @@ from PySide6.QtCore import QByteArray, QMimeData, QUrl
 
 from fixtures.make_fixtures import TEN_PAGES_COUNT
 from helpers import copy_fixture, labels_of, numbered, page_labels
-from pdfeditor.ui.thumbnails import PAGES_MIME
+from palimpsest.ui.thumbnails import PAGES_MIME
 
 ALL = list(range(1, TEN_PAGES_COUNT + 1))
 

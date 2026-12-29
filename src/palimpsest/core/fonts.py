@@ -48,7 +48,8 @@ _LIGATURES = {"ff": "ﬀ", "fi": "ﬁ", "fl": "ﬂ", "ffi": "ﬃ", "ffl": "ﬄ"}
 FALLBACK_CANDIDATES = 12   # fontconfig matches tried for character coverage
 # Private key on fonts this editor adds: the name of the font they stand in for, so
 # later edits can prefer the original again.
-STAND_IN_KEY = "PDFEditorStandInFor"
+STAND_IN_KEY = "PDFEditorStandInFor"   # (from the app's first name; kept so files
+                                       # edited before the rename still work)
 
 
 class FontError(Exception):

@@ -27,13 +27,13 @@ from enum import Enum
 
 import pymupdf
 
-from pdfeditor.core import content_stream as cs
-from pdfeditor.core import objects as O
-from pdfeditor.core import fonts
-from pdfeditor.core.content_filter import PointSet, filter_page, pdf_to_page
-from pdfeditor.core.fonts import FontEncoder, FontError
-from pdfeditor.core.objects import Kind, PageObject
-from pdfeditor.core.session import DocumentSession
+from palimpsest.core import content_stream as cs
+from palimpsest.core import objects as O
+from palimpsest.core import fonts
+from palimpsest.core.content_filter import PointSet, filter_page, pdf_to_page
+from palimpsest.core.fonts import FontEncoder, FontError
+from palimpsest.core.objects import Kind, PageObject
+from palimpsest.core.session import DocumentSession
 
 logging.getLogger("fontTools").setLevel(logging.ERROR)  # subsetting chatter
 

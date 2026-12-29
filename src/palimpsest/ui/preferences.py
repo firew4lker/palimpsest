@@ -11,8 +11,8 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox, QLabel, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from pdfeditor.core import session as core_session
-from pdfeditor.core import text_edit
+from palimpsest.core import session as core_session
+from palimpsest.core import text_edit
 
 DEFAULT_BACKGROUND = "#525659"
 ZOOM_CHOICES = {"width": "Fit Width", "page": "Fit Page", "actual": "Actual Size (100%)"}

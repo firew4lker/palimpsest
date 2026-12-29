@@ -25,9 +25,9 @@ from PySide6.QtWidgets import (
     QGraphicsItem, QGraphicsObject, QGraphicsProxyWidget, QLabel, QLineEdit, QTextEdit,
 )
 
-from pdfeditor.core import fonts
-from pdfeditor.core.paragraph import Paragraph, ParagraphPlan
-from pdfeditor.core.text_edit import Line, Plan
+from palimpsest.core import fonts
+from palimpsest.core.paragraph import Paragraph, ParagraphPlan
+from palimpsest.core.text_edit import Line, Plan
 
 EDITOR_BACKGROUND = QColor(255, 255, 255, 215)
 FRAME = QColor(30, 120, 255)

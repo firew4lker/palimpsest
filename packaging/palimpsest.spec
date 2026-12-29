@@ -1,6 +1,6 @@
 # PyInstaller spec for the AppImage build (see packaging/build_appimage.sh).
 # Build: pyinstaller --noconfirm --distpath build/dist --workpath build/pyinstaller \
-#            packaging/pdfeditor.spec
+#            packaging/palimpsest.spec
 import re
 import subprocess
 from pathlib import Path
@@ -29,7 +29,7 @@ unused_qt = ["Qt3DAnimation", "Qt3DCore", "Qt3DExtras", "Qt3DInput", "Qt3DLogic"
 a = Analysis(
     [str(ROOT / "packaging" / "launcher.py")],
     pathex=[str(SRC)],
-    datas=[(str(SRC / "pdfeditor" / "resources"), "pdfeditor/resources")],
+    datas=[(str(SRC / "palimpsest" / "resources"), "palimpsest/resources")],
     hiddenimports=hidden,
     # Optional imports of the libraries (found because the venv sees system
     # site-packages); none are used by the editor.
@@ -91,6 +91,6 @@ def prune_libraries(binaries):
 a.binaries = prune_libraries([b for b in a.binaries if wanted(b)])
 a.datas = [d for d in a.datas if wanted(d)]
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="pdfeditor",
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="palimpsest",
           console=False, strip=False, upx=False)
-coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="pdfeditor")
+coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="palimpsest")

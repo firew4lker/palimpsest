@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build PDF-Editor-<version>-x86_64.AppImage in dist/.
+# Build Palimpsest-<version>-x86_64.AppImage in dist/.
 #
 # Needs: the project's venv with PyInstaller (pip install -e ".[package]"), and
 # appimagetool + the type2 AppImage runtime. Those two are downloaded once into
@@ -10,9 +10,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PYTHON="${PYTHON:-$ROOT/.venv/bin/python}"
 TOOLS="$ROOT/build/tools"
 APPDIR="$ROOT/build/AppDir"
-VERSION="$("$PYTHON" -c 'import sys; sys.path.insert(0, "src"); import pdfeditor; print(pdfeditor.__version__)')"
+VERSION="$("$PYTHON" -c 'import sys; sys.path.insert(0, "src"); import palimpsest; print(palimpsest.__version__)')"
 ARCH="$(uname -m)"
-OUT="$ROOT/dist/PDF-Editor-$VERSION-$ARCH.AppImage"
+OUT="$ROOT/dist/Palimpsest-$VERSION-$ARCH.AppImage"
 
 cd "$ROOT"
 mkdir -p "$TOOLS" dist
@@ -28,23 +28,23 @@ chmod +x "$TOOLS/appimagetool-$ARCH.AppImage"
 
 echo "Freezing with PyInstaller…"
 "$PYTHON" -m PyInstaller --noconfirm --log-level WARN \
-    --distpath build/dist --workpath build/pyinstaller packaging/pdfeditor.spec
+    --distpath build/dist --workpath build/pyinstaller packaging/palimpsest.spec
 
 echo "Assembling AppDir…"
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr/lib" "$APPDIR/usr/share/applications" \
          "$APPDIR/usr/share/icons/hicolor/scalable/apps" "$APPDIR/usr/share/metainfo"
-cp -a build/dist/pdfeditor "$APPDIR/usr/lib/pdfeditor"
-cp packaging/pdfeditor.desktop "$APPDIR/pdfeditor.desktop"
-cp packaging/pdfeditor.desktop "$APPDIR/usr/share/applications/"
-cp src/pdfeditor/resources/pdfeditor.svg "$APPDIR/pdfeditor.svg"
-cp src/pdfeditor/resources/pdfeditor.svg "$APPDIR/usr/share/icons/hicolor/scalable/apps/"
-cp packaging/pdfeditor.metainfo.xml "$APPDIR/usr/share/metainfo/pdfeditor.appdata.xml"
-ln -s pdfeditor.svg "$APPDIR/.DirIcon"
+cp -a build/dist/palimpsest "$APPDIR/usr/lib/palimpsest"
+cp packaging/palimpsest.desktop "$APPDIR/palimpsest.desktop"
+cp packaging/palimpsest.desktop "$APPDIR/usr/share/applications/"
+cp src/palimpsest/resources/palimpsest.svg "$APPDIR/palimpsest.svg"
+cp src/palimpsest/resources/palimpsest.svg "$APPDIR/usr/share/icons/hicolor/scalable/apps/"
+cp packaging/palimpsest.metainfo.xml "$APPDIR/usr/share/metainfo/palimpsest.appdata.xml"
+ln -s palimpsest.svg "$APPDIR/.DirIcon"
 cat > "$APPDIR/AppRun" <<'APPRUN'
 #!/bin/sh
 HERE="$(dirname "$(readlink -f "$0")")"
-exec "$HERE/usr/lib/pdfeditor/pdfeditor" "$@"
+exec "$HERE/usr/lib/palimpsest/palimpsest" "$@"
 APPRUN
 chmod +x "$APPDIR/AppRun"
 

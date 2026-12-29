@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
-Name=PDF Editor
+Name=Palimpsest
 GenericName=PDF Editor
 Comment=Edit text in place, delete images and pages, and remove watermarks in PDF files
-Exec=pdfeditor %f
-Icon=pdfeditor
+Exec=palimpsest %f
+Icon=palimpsest
 Terminal=false
 Categories=Office;Viewer;Qt;
 MimeType=application/pdf;
 Keywords=pdf;edit;text;watermark;page;
-StartupWMClass=pdfeditor
+StartupWMClass=palimpsest

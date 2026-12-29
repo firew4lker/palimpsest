@@ -1,4 +1,4 @@
-# PDF Editor
+# Palimpsest
 
 A focused, open-source PDF editor for Linux: edit existing text in place, delete
 images and pages, and remove watermarks. Built with Python, PySide6 (Qt 6) and PyMuPDF.
@@ -15,7 +15,7 @@ python -m venv .venv --system-site-packages
 ## Run
 
 ```bash
-.venv/bin/python -m pdfeditor
+.venv/bin/python -m palimpsest
 ```
 
 ## Test
@@ -38,20 +38,20 @@ manual inspection:
 ./packaging/build_appimage.sh
 ```
 
-This writes `dist/PDF-Editor-<version>-x86_64.AppImage`. The first build downloads
+This writes `dist/Palimpsest-<version>-x86_64.AppImage`. The first build downloads
 `appimagetool` and the AppImage runtime from the official AppImage GitHub releases into
 `build/tools/`. The AppImage bundles the system's Qt and Python libraries, so it runs on
 distributions at least as new as the one it was built on (build on an older distribution
 for wider compatibility). Check a build with:
 
 ```bash
-./dist/PDF-Editor-0.1.0-x86_64.AppImage --self-test
+./dist/Palimpsest-0.1.0-x86_64.AppImage --self-test
 ```
 
 ## Troubleshooting
 
 Unexpected errors are shown in a dialog with a report to copy, and logged to
-`~/.local/state/pdfeditor/PDF Editor/pdfeditor.log` (Help ▸ Open Log Folder).
+`~/.local/state/palimpsest/Palimpsest/palimpsest.log` (Help ▸ Open Log Folder).
 
 ## License
 

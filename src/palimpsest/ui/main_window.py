@@ -12,19 +12,19 @@ from PySide6.QtWidgets import (
     QMainWindow, QMessageBox, QProgressDialog, QSpinBox, QSplitter, QStackedWidget,
 )
 
-from pdfeditor import __version__
-from pdfeditor.core import objects, pages, paragraph, placement, text_edit, watermarks
-from pdfeditor.core.objects import Kind, ObjectError, PageObject
-from pdfeditor.core.pages import PageError
-from pdfeditor.core.session import DocumentError, DocumentSession, PasswordRequired, SaveError
-from pdfeditor.ui.page_view import FitMode, PageView
-from pdfeditor.ui.dialogs.watermarks import WatermarkDialog
-from pdfeditor.ui import errors
-from pdfeditor.ui.preferences import MB, Preferences, PreferencesDialog
-from pdfeditor.ui.shortcuts import ShortcutManager, ShortcutsDialog, plain_label
-from pdfeditor.ui.thumbnails import ThumbnailPanel
+from palimpsest import __version__
+from palimpsest.core import objects, pages, paragraph, placement, text_edit, watermarks
+from palimpsest.core.objects import Kind, ObjectError, PageObject
+from palimpsest.core.pages import PageError
+from palimpsest.core.session import DocumentError, DocumentSession, PasswordRequired, SaveError
+from palimpsest.ui.page_view import FitMode, PageView
+from palimpsest.ui.dialogs.watermarks import WatermarkDialog
+from palimpsest.ui import errors
+from palimpsest.ui.preferences import MB, Preferences, PreferencesDialog
+from palimpsest.ui.shortcuts import ShortcutManager, ShortcutsDialog, plain_label
+from palimpsest.ui.thumbnails import ThumbnailPanel
 
-APP_NAME = "PDF Editor"
+APP_NAME = "Palimpsest"
 MAX_RECENT = 10
 PASSWORD_ATTEMPTS = 3
 ZOOM_PRESETS = [50, 75, 100, 125, 150, 200, 300, 400]
@@ -125,7 +125,7 @@ class MainWindow(QMainWindow):
         self.shortcuts_action = self._action(
             "&Keyboard Shortcuts…", self.shortcuts_dialog, None, "preferences-desktop-keyboard")
         # Help
-        self.about_action = self._action("&About PDF Editor", self.about_dialog, None,
+        self.about_action = self._action("&About Palimpsest", self.about_dialog, None,
                                          "help-about")
         self.log_folder_action = self._action("Open &Log Folder", errors.open_log_folder)
 
@@ -835,7 +835,7 @@ class MainWindow(QMainWindow):
         return True
 
     def _put_on_clipboard(self, fragment: placement.Fragment) -> None:
-        """Our own format (for pasting here or in another PDF Editor window), the text
+        """Our own format (for pasting here or in another Palimpsest window), the text
         and a picture of the objects (for other applications)."""
         mime = QMimeData()
         data = fragment.to_bytes()

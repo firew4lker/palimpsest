@@ -10,11 +10,11 @@ from fixtures.make_fixtures import (
     PARA_CENTERED, PARA_HEADING, PARA_JUSTIFIED, PARA_LEFT, PARA_SPLIT,
 )
 from helpers import copy_fixture
-from pdfeditor.core import objects as O
-from pdfeditor.core import paragraph as P
-from pdfeditor.core.paragraph import Align
-from pdfeditor.core.session import DocumentSession
-from pdfeditor.core.text_edit import TextEditError
+from palimpsest.core import objects as O
+from palimpsest.core import paragraph as P
+from palimpsest.core.paragraph import Align
+from palimpsest.core.session import DocumentSession
+from palimpsest.core.text_edit import TextEditError
 
 
 @pytest.fixture

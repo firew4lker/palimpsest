@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>pdfeditor</id>
-  <name>PDF Editor</name>
+  <id>palimpsest</id>
+  <name>Palimpsest</name>
   <summary>Edit text in place and remove images, pages and watermarks in PDFs</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>AGPL-3.0-or-later</project_license>
@@ -12,7 +12,7 @@
       pages, and detect and remove watermarks. Every change can be undone.
     </p>
   </description>
-  <launchable type="desktop-id">pdfeditor.desktop</launchable>
+  <launchable type="desktop-id">palimpsest.desktop</launchable>
   <categories>
     <category>Office</category>
   </categories>

@@ -7,11 +7,11 @@ import pytest
 
 from fixtures.make_fixtures import LAYOUT_LINES, LINES
 from helpers import copy_fixture
-from pdfeditor.core import objects as O
-from pdfeditor.core import placement as P
-from pdfeditor.core import text_edit
-from pdfeditor.core.objects import Kind
-from pdfeditor.core.session import DocumentSession
+from palimpsest.core import objects as O
+from palimpsest.core import placement as P
+from palimpsest.core import text_edit
+from palimpsest.core.objects import Kind
+from palimpsest.core.session import DocumentSession
 
 DPI = 72          # 1 px = 1 pt, so whole-point offsets shift renders by whole pixels
 

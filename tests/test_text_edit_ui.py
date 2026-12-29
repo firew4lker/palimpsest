@@ -7,8 +7,8 @@ from PySide6.QtTest import QTest
 from conftest import process_until
 from fixtures.make_fixtures import LAYOUT_LINES, LINES
 from helpers import copy_fixture
-from pdfeditor.core import objects as O
-from pdfeditor.core import text_edit as T
+from palimpsest.core import objects as O
+from palimpsest.core import text_edit as T
 
 
 @pytest.fixture

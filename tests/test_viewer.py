@@ -6,8 +6,8 @@ from PySide6.QtCore import QMimeData, QUrl
 
 from conftest import process_until, settle
 from fixtures.make_fixtures import ENCRYPTED_USER_PW, MANY_PAGES_COUNT
-from pdfeditor.ui.main_window import MainWindow, pdf_paths_from_mime
-from pdfeditor.ui.page_view import BASE_SCALE, PAGE_GAP, FitMode
+from palimpsest.ui.main_window import MainWindow, pdf_paths_from_mime
+from palimpsest.ui.page_view import BASE_SCALE, PAGE_GAP, FitMode
 
 
 def test_open_file_shows_document(window, pdfs):
@@ -23,7 +23,7 @@ def test_close_document(window, pdfs, qapp):
     window.close_document()
     assert window.session is None
     assert window.page_view.page_count == 0
-    assert window.windowTitle() == "PDF Editor"
+    assert window.windowTitle() == "Palimpsest"
     assert not window.close_action.isEnabled()
 
 
@@ -224,5 +224,5 @@ def test_scrolling_through_large_document(window, pdfs, qapp):
     assert elapsed < 5.0
     # Fast scrolling skips pages that were only passed over.
     assert view.render_count < MANY_PAGES_COUNT
-    from pdfeditor.ui.page_view import CACHE_BUDGET_BYTES
+    from palimpsest.ui.page_view import CACHE_BUDGET_BYTES
     assert view._cache_bytes <= CACHE_BUDGET_BYTES

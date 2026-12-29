@@ -13,13 +13,13 @@ from PySide6.QtGui import QColor, QKeySequence
 
 from conftest import process_until
 from helpers import copy_fixture
-from pdfeditor.core import pages
-from pdfeditor.core.session import DocumentSession, backup_path
-from pdfeditor.ui.errors import ErrorReporter, environment_report
-from pdfeditor.ui.main_window import MainWindow
-from pdfeditor.ui.page_view import FitMode
-from pdfeditor.ui.preferences import Preferences, PreferencesDialog
-from pdfeditor.ui.shortcuts import ShortcutsDialog
+from palimpsest.core import pages
+from palimpsest.core.session import DocumentSession, backup_path
+from palimpsest.ui.errors import ErrorReporter, environment_report
+from palimpsest.ui.main_window import MainWindow
+from palimpsest.ui.page_view import FitMode
+from palimpsest.ui.preferences import Preferences, PreferencesDialog
+from palimpsest.ui.shortcuts import ShortcutsDialog
 
 ROOT = Path(__file__).parent.parent
 MB = 1024 * 1024
@@ -257,8 +257,8 @@ def test_uncaught_error_in_a_slot_is_logged_and_shown(reporter, qapp):
     assert process_until(qapp, lambda: reporter.shown)
     report = reporter.shown[0]
     assert "RuntimeError: simulated failure" in report
-    assert "PDF Editor" in report and "PyMuPDF" in report
-    log = (reporter.folder / "pdfeditor.log").read_text()
+    assert "Palimpsest" in report and "PyMuPDF" in report
+    log = (reporter.folder / "palimpsest.log").read_text()
     assert "simulated failure" in log
 
 
@@ -280,7 +280,7 @@ def test_error_dialog_restores_the_busy_cursor(reporter, qapp):
 
 def test_error_dialog_copies_the_report(qapp):
     from PySide6.QtGui import QGuiApplication
-    from pdfeditor.ui.errors import ErrorDialog
+    from palimpsest.ui.errors import ErrorDialog
     dialog = ErrorDialog("Unexpected Error", "msg", "the report")
     dialog.copy_report()
     assert QGuiApplication.clipboard().text() == "the report"
@@ -291,7 +291,7 @@ def test_previous_crash_is_reported_once(tmp_path, qapp):
     # A child process that crashes hard after installing the reporter.
     code = ("import faulthandler, sys\n"
             "from pathlib import Path\n"
-            "from pdfeditor.ui.errors import ErrorReporter\n"
+            "from palimpsest.ui.errors import ErrorReporter\n"
             f"r = ErrorReporter(Path({str(folder)!r})); r.install()\n"
             "faulthandler._sigsegv()\n")
     env_path = str(ROOT / "src")
@@ -310,7 +310,7 @@ def test_previous_crash_is_reported_once(tmp_path, qapp):
 
 def test_environment_report_has_versions_only():
     report = environment_report()
-    for name in ("PDF Editor", "Python", "Qt", "PyMuPDF", "pikepdf", "fontTools"):
+    for name in ("Palimpsest", "Python", "Qt", "PyMuPDF", "pikepdf", "fontTools"):
         assert name in report
     assert str(Path.home()) not in report
 
@@ -325,7 +325,7 @@ def test_about_dialog_shows_versions(window):
 # ---------------------------------------------------------- self-test, packaging
 
 def test_self_test_passes(tmp_path):
-    from pdfeditor.core import selftest
+    from palimpsest.core import selftest
     lines = []
     assert selftest.run(tmp_path, lines.append) == 0
     assert lines[-1] == "self-test passed"
@@ -335,23 +335,38 @@ def test_self_test_passes(tmp_path):
 def test_command_line_version_and_self_test():
     env = {"PYTHONPATH": str(ROOT / "src"), "PATH": "/usr/bin:/bin",
            "QT_QPA_PLATFORM": "offscreen", "HOME": "/nonexistent"}
-    out = subprocess.run([sys.executable, "-m", "pdfeditor", "--version"],
+    out = subprocess.run([sys.executable, "-m", "palimpsest", "--version"],
                          capture_output=True, text=True, env=env)
-    assert out.stdout.strip().startswith("PDF Editor ")
-    out = subprocess.run([sys.executable, "-m", "pdfeditor", "--self-test"],
+    assert out.stdout.strip().startswith("Palimpsest ")
+    out = subprocess.run([sys.executable, "-m", "palimpsest", "--self-test"],
                          capture_output=True, text=True, env=env, timeout=120)
     assert out.returncode == 0, out.stdout + out.stderr
 
 
 def test_packaging_files_exist_and_are_valid():
-    for name in ("pdfeditor.desktop", "pdfeditor.metainfo.xml", "pdfeditor.spec",
+    for name in ("palimpsest.desktop", "palimpsest.metainfo.xml", "palimpsest.spec",
                  "launcher.py", "build_appimage.sh"):
         assert (ROOT / "packaging" / name).is_file(), name
-    icon = ROOT / "src" / "pdfeditor" / "resources" / "pdfeditor.svg"
+    icon = ROOT / "src" / "palimpsest" / "resources" / "palimpsest.svg"
     from PySide6.QtGui import QIcon
     assert not QIcon(str(icon)).pixmap(64, 64).isNull()
     if shutil.which("desktop-file-validate"):
         result = subprocess.run(["desktop-file-validate",
-                                 str(ROOT / "packaging" / "pdfeditor.desktop")],
+                                 str(ROOT / "packaging" / "palimpsest.desktop")],
                                 capture_output=True, text=True)
         assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_settings_from_the_old_app_name_are_carried_over(tmp_path, qapp):
+    from PySide6.QtCore import QSettings
+    from palimpsest.app import migrate_settings
+    old = QSettings(str(tmp_path / "old.ini"), QSettings.Format.IniFormat)
+    old.setValue("edit/fit", "shrink")
+    old.setValue("shortcuts/save", "Ctrl+Shift+S")
+    new = QSettings(str(tmp_path / "new.ini"), QSettings.Format.IniFormat)
+    assert migrate_settings(new, old) == 2
+    assert new.value("edit/fit") == "shrink"
+    assert new.value("shortcuts/save") == "Ctrl+Shift+S"
+    old.setValue("edit/fit", "condense")
+    assert migrate_settings(new, old) == 0          # only once
+    assert new.value("edit/fit") == "shrink"

@@ -9,9 +9,9 @@ import pytest
 
 from fixtures.make_fixtures import ENCRYPTED_OWNER_PW, ENCRYPTED_USER_PW, TEN_PAGES_COUNT
 from helpers import copy_fixture, labels_of, numbered, page_labels
-from pdfeditor.core import pages, session as session_module
-from pdfeditor.core.pages import PageError
-from pdfeditor.core.session import DocumentSession, PasswordRequired, SaveError
+from palimpsest.core import pages, session as session_module
+from palimpsest.core.pages import PageError
+from palimpsest.core.session import DocumentSession, PasswordRequired, SaveError
 
 ALL = list(range(1, TEN_PAGES_COUNT + 1))
 

@@ -12,10 +12,10 @@ import pytest
 
 from fixtures.make_fixtures import CUSTOM_ENCODING_TEXT, LAYOUT_COVER, LAYOUT_LINES, LINES
 from helpers import copy_fixture
-from pdfeditor.core import fonts
-from pdfeditor.core import objects as O
-from pdfeditor.core import text_edit as T
-from pdfeditor.core.session import DocumentSession
+from palimpsest.core import fonts
+from palimpsest.core import objects as O
+from palimpsest.core import text_edit as T
+from palimpsest.core.session import DocumentSession
 
 
 @pytest.fixture

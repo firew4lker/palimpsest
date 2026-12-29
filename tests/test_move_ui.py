@@ -8,9 +8,9 @@ from PySide6.QtWidgets import QApplication
 
 from conftest import settle
 from helpers import copy_fixture
-from pdfeditor.core import objects as O
-from pdfeditor.core import placement
-from pdfeditor.core.objects import Kind
+from palimpsest.core import objects as O
+from palimpsest.core import placement
+from palimpsest.core.objects import Kind
 
 
 @pytest.fixture(autouse=True)
@@ -214,7 +214,7 @@ def test_copy_paste_in_the_same_document(open_win):
 
 
 def test_cut_and_paste_into_another_window(open_win, pdfs, tmp_path, settings):
-    from pdfeditor.ui.main_window import MainWindow
+    from palimpsest.ui.main_window import MainWindow
     win = open_win("images")
     text = [o for o in O.text_objects(win.session, 0)][0]
     win.page_view.set_selection([text])

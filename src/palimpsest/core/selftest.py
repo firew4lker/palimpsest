@@ -1,4 +1,4 @@
-"""``pdfeditor --self-test``: check that a build (e.g. the AppImage) works end to end.
+"""``palimpsest --self-test``: check that a build (e.g. the AppImage) works end to end.
 
 Creates a small PDF, then opens it, edits text in the original and in a fallback font,
 deletes an image and a page, saves, and reads the result back. Prints one line per check;
@@ -14,8 +14,8 @@ from pathlib import Path
 
 import pymupdf
 
-from pdfeditor.core import objects, pages, text_edit
-from pdfeditor.core.session import DocumentSession
+from palimpsest.core import objects, pages, text_edit
+from palimpsest.core.session import DocumentSession
 
 
 def _make_pdf(path: Path) -> None:
@@ -30,7 +30,7 @@ def _make_pdf(path: Path) -> None:
 
 
 def run(folder: Path | None = None, out: Callable[[str], None] = print) -> int:
-    folder = Path(folder or tempfile.mkdtemp(prefix="pdfeditor-selftest-"))
+    folder = Path(folder or tempfile.mkdtemp(prefix="palimpsest-selftest-"))
     source, saved = folder / "selftest.pdf", folder / "selftest-edited.pdf"
     failures = 0
     state: dict = {}

@@ -20,8 +20,8 @@ from enum import Enum
 
 import pymupdf
 
-from pdfeditor.core.content_filter import PointSet, filter_page
-from pdfeditor.core.session import DocumentSession
+from palimpsest.core.content_filter import PointSet, filter_page
+from palimpsest.core.session import DocumentSession
 
 Box = tuple[float, float, float, float]
 

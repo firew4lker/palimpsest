@@ -7,9 +7,9 @@ import pytest
 
 from fixtures.make_fixtures import OVERLAP_BODY, WATERMARK_PAGES
 from helpers import copy_fixture
-from pdfeditor.core import objects as O
-from pdfeditor.core.objects import Kind, ObjectError
-from pdfeditor.core.session import DocumentSession
+from palimpsest.core import objects as O
+from palimpsest.core.objects import Kind, ObjectError
+from palimpsest.core.session import DocumentSession
 
 
 @pytest.fixture

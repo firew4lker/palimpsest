@@ -7,8 +7,8 @@ from PySide6.QtTest import QTest
 from conftest import process_until
 from fixtures.make_fixtures import PARA_JUSTIFIED, PARA_LEFT
 from helpers import copy_fixture
-from pdfeditor.core import objects as O
-from pdfeditor.ui.text_overlay import ParagraphOverlay
+from palimpsest.core import objects as O
+from palimpsest.ui.text_overlay import ParagraphOverlay
 
 
 @pytest.fixture

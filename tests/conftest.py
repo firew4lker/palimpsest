@@ -32,7 +32,7 @@ def settings(tmp_path, qapp):
 
 @pytest.fixture
 def window(qapp, settings):
-    from pdfeditor.ui.main_window import MainWindow
+    from palimpsest.ui.main_window import MainWindow
 
     win = MainWindow(settings)
     win.resize(1000, 800)
