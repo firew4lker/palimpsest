@@ -27,7 +27,7 @@ adding them later, but no work goes into them now.
 |-------|--------|-----|
 | Language | Python 3 (3.12+) | Fast development; all needed libraries have bindings |
 | GUI | PySide6 (Qt 6) | Native-looking Linux desktop UI, QGraphicsView for the page canvas |
-| PDF engine | PyMuPDF (`pymupdf`) | Rendering, text extraction with font/position info, redaction, text insertion, font handling, page ops, undo journalling |
+| PDF engine | PyMuPDF (`pymupdf`) | Rendering, text extraction with font/position info, redaction, text insertion, font handling, page ops |
 | Low-level PDF | pikepdf (qpdf) | Precise content-stream parsing/rewriting (watermark removal), repair of broken files |
 | Font matching | fontconfig (`fc-match`) | Pick a system font that resembles a missing/subsetted font |
 | Tests | pytest | Core logic is Qt-free and testable headlessly |
@@ -61,29 +61,42 @@ Two strictly separated layers:
 └───────────────────────────────┬─────────────────────────────────────┘
                                 │ calls commands, observes changes
 ┌───────────────────────────── core/ (no Qt) ─────────────────────────┐
-│ DocumentSession: open / save / undo-redo / change notifications      │
+│ DocumentSession: open / save / snapshot undo-redo / modified state   │
 │ PageOps · ObjectModel (hit-testing) · ImageOps · TextEditor          │
 │ FontResolver · WatermarkDetector/Remover · ContentStream (pikepdf)   │
 └──────────────────────────────────────────────────────────────────────┘
 ```
 
-- **core/** knows nothing about Qt. Every edit is a *command* run through
-  `DocumentSession`, which records undo state and emits "pages X..Y changed".
-- **ui/** renders pages, turns mouse/keyboard input into core commands, and re-renders
-  pages that changed.
+- **core/** knows nothing about Qt. Every edit runs inside `DocumentSession.edit(label)`,
+  which records one undo step (and rolls back if the edit raises).
+- **ui/** renders pages and turns mouse/keyboard input into core operations. After an
+  operation, undo or redo, the main window tells the page view and thumbnails to reload.
 
 ### Undo/redo
-Primary: PyMuPDF's built-in **journalling** (`doc.journal_enable()`, operations wrapped in
-`journal_start_op` / `journal_stop_op`). Fallback for operations that round-trip through
-pikepdf, where the journal can't follow: a full-document snapshot (`doc.tobytes()`) on the
-undo stack. A memory cap evicts old snapshots.
+**Snapshot-based**, for every operation. Before each edit the whole document is serialized
+with `doc.tobytes(encryption=PDF_ENCRYPT_KEEP)` and pushed onto the undo stack. Undo and redo
+swap the live document for a snapshot (reopened from bytes and re-authenticated).
+- Cost: about 0.1 s for a 500-page text PDF and 0.16 s for a 130 MB image PDF, because streams
+  are copied as they are. Reopening from bytes takes about 1 ms.
+- Limits: at most 100 steps and 1 GB of snapshots in total; the oldest steps are dropped
+  first, and the most recent step is always kept.
+- "Modified" is tracked by state ids, so undoing back to the saved state clears the `*`.
+- Operations that go through pikepdf (content-stream edits) use the same mechanism.
+
+PyMuPDF's built-in journalling was tried and **rejected** (2026-12-29): while it is
+enabled, some read-only calls modify the document internally and fail outside a journal
+operation. For example, `get_text()` on a rotated page raises "Can't alter an object
+other than in an operation", and later phases depend on text extraction.
 
 ### Saving
 - **Save:** full rewrite with garbage collection and compression (`garbage=3, deflate=True`)
   so that deleted images and fonts are really gone from the file, not just hidden.
+  The file is written to a temporary file next to the target and renamed into place, so a
+  failed save never damages the original; file permissions are kept. Afterwards the live
+  document is reopened from the saved file, and undo history is kept.
 - **Save As:** same, to a new path.
-- Encrypted PDFs: prompt for the password on open; save unencrypted, or keep the original
-  encryption (option).
+- Encrypted PDFs: prompt for the password on open; saving keeps the original encryption
+  and passwords (`PDF_ENCRYPT_KEEP`). An option to remove encryption may come later.
 
 ### Folder layout
 ```
@@ -204,22 +217,22 @@ by xref, or by text + position).
 
 Content-stream editing (`content_stream.py`): save the fitz document to bytes → open in
 pikepdf → `parse_content_stream` / edit operators / `unparse_content_stream` → write back
-→ reload into fitz. This path uses snapshot undo (see §3).
+→ reload into fitz. Undo works through the same snapshots as every other edit (see §3).
 
 ## 5. Phases and acceptance criteria
 
-### Phase 0 — Project setup
+### Phase 0 — Project setup ✔ done
 - venv, `pyproject.toml`, package skeleton, `.gitignore`, git repo, pytest running.
 - Fixture generator creating test PDFs: plain text, subset fonts, images, shared logo
   images, every watermark type in §4.6, rotated pages, an encrypted file.
 - ✅ `pytest` passes; `python -m pdfeditor` opens an empty window.
 
-### Phase 1 — Viewer (G1)
+### Phase 1 — Viewer (G1) ✔ done
 - Open file (dialog, command line, drag & drop), continuous scroll, zoom (fit width, fit
   page, Ctrl+wheel), page number box, thumbnail sidebar, recent files.
 - ✅ A 500-page PDF opens and scrolls smoothly; thumbnails load lazily.
 
-### Phase 2 — Page operations + save + undo (G2, G8)
+### Phase 2 — Page operations + save + undo (G2, G8) ✔ done
 - Delete / rotate / reorder / insert pages from another PDF; undo/redo; Save / Save As;
   unsaved-changes prompt.
 - ✅ Every page op can be undone and redone; the saved file opens correctly in other viewers.
@@ -259,6 +272,7 @@ pikepdf → `parse_content_stream` / edit operators / `unparse_content_stream` �
 | Subset fonts lack glyphs for new text | Substituted font looks slightly different | Reuse when possible, good fc-match fallback, visible indicator |
 | Redaction removes overlapping neighbouring text | Collateral damage | Tight boxes, post-edit verification, render-diff tests |
 | Watermark heuristics: false positives | Real content removed | Mandatory review dialog with preview; undo |
-| Mixing fitz and pikepdf (round-trips) | Slow on large files; journal can't follow | Round-trip only for content-stream ops; snapshot undo there |
+| Mixing fitz and pikepdf (round-trips) | Slow on large files | Round-trip only for content-stream ops |
+| Snapshot undo memory on huge files | High RAM use | 1 GB budget, oldest steps dropped first |
 | PyMuPDF API changes between versions | Breakage | Pin a minimum version; wrap PyMuPDF calls inside `core/` |
 | Python 3.14 wheel availability | Setup friction | Fall back to the Arch system package |
