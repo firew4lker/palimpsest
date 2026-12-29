@@ -410,3 +410,36 @@ def _inside(box: Box, x: float, y: float, tolerance: float) -> bool:
 
 def _area(box: Box) -> float:
     return max(box[2] - box[0], 0.0) * max(box[3] - box[1], 0.0)
+
+
+# ------------------------------------------------------------ on top of the page
+
+def overlay_at(page: pymupdf.Page, point: pymupdf.Point) -> str:
+    """What is drawn on top of the page at ``point`` (unrotated page coordinates) by
+    something other than the page content: "signature" (a signed signature field),
+    "field" (any other form field) or "annotation"; "" if nothing."""
+    doc = page.parent
+    for widget in page.widgets():
+        if pymupdf.Rect(widget.rect).contains(point):
+            if widget.field_type == pymupdf.PDF_WIDGET_TYPE_SIGNATURE:
+                signed = doc.xref_get_key(widget.xref, "V")[0] != "null"
+                return "signature" if signed else "field"
+            return "field"
+    for annot in page.annots():
+        if annot.type[0] in (pymupdf.PDF_ANNOT_LINK, pymupdf.PDF_ANNOT_POPUP):
+            continue
+        if pymupdf.Rect(annot.rect).contains(point):
+            return "annotation"
+    return ""
+
+
+OVERLAY_EXPLANATIONS = {
+    "signature": "This is the visible stamp of a digital signature. The signature draws it "
+                 "on top of the page; it isn't part of the page content, so it can't be "
+                 "selected or edited.",
+    "field": "This is a form field, drawn on top of the page. Palimpsest doesn't edit "
+             "forms.",
+    "annotation": "This is an annotation (a comment, stamp or mark added on top of the "
+                  "page), not page content, so it can't be selected here. Tools ▸ Remove "
+                  "Watermarks can remove watermark and stamp annotations.",
+}

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pymupdf
 import pytest
-from PySide6.QtCore import QSettings, QTimer
+from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QColor, QKeySequence
 
 from conftest import process_until
@@ -378,7 +378,7 @@ def test_saving_a_signed_document_asks_first(window, tmp_path):
     asked = []
     window._ask_save_signed = lambda name, overwriting: asked.append(overwriting) or False
     assert window.open_file(path)
-    assert "digitally signed" in window.statusBar().currentMessage()
+    assert "digitally signed" in window.notice.text
     from palimpsest.core import pages
     pages.rotate_pages(window.session, [0], 90)
     assert not window.save()                       # cancelled: nothing written
@@ -386,3 +386,32 @@ def test_saving_a_signed_document_asks_first(window, tmp_path):
     window._ask_save_signed = lambda name, overwriting: asked.append(overwriting) or True
     assert window.save() and window.save()         # asked once per opened document
     assert asked == [True, True]
+
+
+def test_signed_document_shows_a_notice(window, tmp_path, pdfs):
+    from test_objects import _annotated_and_signed
+    assert window.open_file(_annotated_and_signed(tmp_path / "signed.pdf"))
+    assert window.notice.isVisible()
+    assert "digitally signed" in window.notice.text
+    asked = []
+    window._ask_save_path = lambda title, suggestion: asked.append(title) or ""
+    window.notice.action.click()                      # "Save a Copy…" is Save As
+    assert asked == ["Save As"]
+    window.notice.close_button.click()
+    assert not window.notice.isVisible()
+    from helpers import copy_fixture
+    assert window.open_file(copy_fixture(pdfs["images"], tmp_path))
+    assert not window.notice.isVisible()
+
+
+def test_clicking_a_signature_stamp_explains_it(window, tmp_path, qapp):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtTest import QTest
+    from test_objects import _annotated_and_signed
+    assert window.open_file(_annotated_and_signed(tmp_path / "signed.pdf"))
+    window.page_view.set_zoom(1.0)
+    pv = window.page_view
+    pos = pv.mapFromScene(pv._items[0].mapToScene(QPointF(90, 70)))   # on the stamp
+    QTest.mouseClick(pv.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+    assert pv.selection == []
+    assert "stamp of a digital signature" in window.statusBar().currentMessage()

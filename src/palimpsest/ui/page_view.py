@@ -170,7 +170,8 @@ class PageView(QGraphicsView):
     paragraphEditRequested = Signal(object, object)  # PageObject, unrotated point
     moveRequested = Signal(object, float, float)  # objects, displayed offset (points)
     moveFailed = Signal(str)
-    movePendingChanged = Signal(bool)   # a move is being shown, not yet applied
+    movePendingChanged = Signal(bool)
+    overlayClicked = Signal(str, object)   # kind (objects.overlay_at), global QPoint   # a move is being shown, not yet applied
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -676,11 +677,17 @@ class PageView(QGraphicsView):
         elif found is not None and found[1]:
             self.click_select(pos, additive=additive)
         elif found is not None:
-            # Empty page space: maybe the start of a rubber-band drag.
-            self._press = (found[0], self.page_at(pos)[1], pos, additive)
+            # Empty page space: maybe the start of a rubber-band drag. If a signature
+            # stamp, form field or annotation is drawn there, say why it can't be selected.
+            index, local = self.page_at(pos)
+            self._press = (found[0], local, pos, additive)
             if not additive:
                 self.clear_selection()
             self._last_click = None
+            kind = objects.overlay_at(self._session.doc[index],
+                                      self.unrotated_point(index, local))
+            if kind:   # (after clearing the selection, which clears the status bar)
+                self.overlayClicked.emit(kind, event.globalPosition().toPoint())
         elif not additive:
             self.clear_selection()
         event.accept()

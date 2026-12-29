@@ -10,6 +10,7 @@ from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QDragEnterEvent, Q
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFileDialog, QInputDialog, QLabel, QLineEdit,
     QMainWindow, QMessageBox, QProgressDialog, QSpinBox, QSplitter, QStackedWidget,
+    QToolTip, QVBoxLayout, QWidget,
 )
 
 from palimpsest import __version__
@@ -22,6 +23,7 @@ from palimpsest.ui.dialogs.watermarks import WatermarkDialog
 from palimpsest.ui import errors
 from palimpsest.ui.preferences import MB, Preferences, PreferencesDialog
 from palimpsest.ui.shortcuts import ShortcutManager, ShortcutsDialog, plain_label
+from palimpsest.ui.notice import NoticeBar
 from palimpsest.ui.thumbnails import ThumbnailPanel
 
 APP_NAME = "Palimpsest"
@@ -56,7 +58,15 @@ class MainWindow(QMainWindow):
         self.thumbnails = ThumbnailPanel()
         self._splitter = QSplitter(Qt.Orientation.Horizontal)
         self._splitter.addWidget(self.thumbnails)
-        self._splitter.addWidget(self.page_view)
+        self.notice = NoticeBar()
+        self.notice.actionClicked.connect(self.save_as)
+        viewer = QWidget()
+        viewer_layout = QVBoxLayout(viewer)
+        viewer_layout.setContentsMargins(0, 0, 0, 0)
+        viewer_layout.setSpacing(0)
+        viewer_layout.addWidget(self.notice)
+        viewer_layout.addWidget(self.page_view, 1)
+        self._splitter.addWidget(viewer)
         self._splitter.setStretchFactor(1, 1)
         self._splitter.setSizes([180, 1020])
 
@@ -413,6 +423,7 @@ class MainWindow(QMainWindow):
         self.page_view.textEditRequested.connect(self.edit_text)
         self.page_view.paragraphEditRequested.connect(self.edit_paragraph)
         self.page_view.moveRequested.connect(self.move_objects)
+        self.page_view.overlayClicked.connect(self._explain_overlay)
         self.page_view.movePendingChanged.connect(lambda _pending: self._update_ui())
         self.page_view.moveFailed.connect(lambda msg: self._show_error("Can't move", msg))
         QApplication.clipboard().dataChanged.connect(self._update_paste_action)
@@ -456,9 +467,14 @@ class MainWindow(QMainWindow):
         self._update_ui()
         self._signed_save_confirmed = False
         if opened.is_signed:
-            self.statusBar().showMessage(
-                "This document is digitally signed: saving changes makes the signature "
-                "invalid.", 10000)
+            self.notice.show_notice(
+                "<b>This document is digitally signed.</b> The signature's stamp is drawn "
+                "on top of the page, so it can't be selected or edited. You can still "
+                "change the page itself, but saving any change makes the signature "
+                "invalid: the document will no longer verify as signed. Use Save As to "
+                "keep the signed original.", "Save a Copy…")
+        else:
+            self.notice.hide()
         return True
 
     def _open_with_password(self, path: Path, opener: Callable[[str | None], object]):
@@ -497,6 +513,7 @@ class MainWindow(QMainWindow):
         self.thumbnails.set_session(None)
         self._session.close()
         self._session = None
+        self.notice.hide()
         self._stack.setCurrentWidget(self._empty)
         self._update_ui()
 
@@ -794,6 +811,15 @@ class MainWindow(QMainWindow):
                     and abs(obj.origins[0][1] - line.origin.y) < 1:
                 return obj
         return None
+
+    def _explain_overlay(self, kind: str, global_pos) -> None:
+        """A click on something drawn on top of the page (signature stamp, form field,
+        annotation): say why it can't be selected."""
+        message = objects.OVERLAY_EXPLANATIONS.get(kind, "")
+        if not message:
+            return
+        self.statusBar().showMessage(message, 10000)
+        QToolTip.showText(global_pos, message, self.page_view)
 
     # -------------------------------------------------- move, cut, copy, paste
 
