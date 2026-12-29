@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+build/
+dist/
+
+# Generated test PDFs (recreate with: python tests/fixtures/make_fixtures.py)
+tests/fixtures/generated/
+
+# Personal real-world PDFs for manual testing
+corpus/
+
+# Proprietary Master PDF Editor 4 binaries (UX reference only, never committed)
+master-pdf-editor-4/
