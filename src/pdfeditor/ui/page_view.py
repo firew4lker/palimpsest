@@ -5,6 +5,11 @@ phases can place selection overlays directly in page space. Zoom is a view
 transform; pages are re-rendered at the matching resolution so they stay sharp.
 Only pages in or next to the viewport are rendered, and rendered pages are kept
 in a size-limited LRU cache.
+
+Object selection: hovering outlines the object under the cursor; clicking
+selects it (clicking the same spot again cycles through overlapping objects);
+Ctrl/Shift+click adds or removes; dragging on empty page space draws a
+rubber band that selects everything inside it.
 """
 
 from __future__ import annotations
@@ -13,10 +18,15 @@ import bisect
 from collections import OrderedDict
 from enum import Enum
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QKeyEvent, QPainter, QPen, QPixmap, QTransform, QWheelEvent
-from PySide6.QtWidgets import QGraphicsItem, QGraphicsScene, QGraphicsView
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QAction, QBrush, QColor, QContextMenuEvent, QKeyEvent, QMouseEvent, QPainter, QPen,
+    QPixmap, QTransform, QWheelEvent,
+)
+from PySide6.QtWidgets import QGraphicsItem, QGraphicsRectItem, QGraphicsScene, QGraphicsView, QMenu
 
+from pdfeditor.core import objects
+from pdfeditor.core.objects import PageObject
 from pdfeditor.core.session import DocumentSession
 from pdfeditor.ui.imaging import render_pixmap
 
@@ -26,6 +36,9 @@ MIN_ZOOM, MAX_ZOOM = 0.1, 4.0
 CACHE_BUDGET_BYTES = 256 * 1024 * 1024
 PREFETCH_PAGES = 1              # extra pages rendered above/below the viewport
 BACKGROUND = QColor("#525659")
+SELECTION_COLOR = QColor(30, 120, 255)
+DRAG_THRESHOLD = 4              # pixels before a press becomes a rubber-band drag
+SAME_SPOT = 3                   # pixels: repeated clicks here cycle candidates
 
 
 class FitMode(Enum):
@@ -55,9 +68,37 @@ class PageItem(QGraphicsItem):
         painter.drawRect(self._rect)
 
 
+def _overlay(rect: QRectF, parent: QGraphicsItem, *, hover: bool) -> QGraphicsRectItem:
+    item = QGraphicsRectItem(rect, parent)
+    pen = QPen(SELECTION_COLOR, 1.5 if not hover else 1.0)
+    pen.setCosmetic(True)  # constant on-screen width at any zoom
+    if hover:
+        pen.setStyle(Qt.PenStyle.DashLine)
+        item.setBrush(Qt.BrushStyle.NoBrush)
+    else:
+        fill = QColor(SELECTION_COLOR)
+        fill.setAlpha(45)
+        item.setBrush(QBrush(fill))
+    item.setPen(pen)
+    item.setZValue(10 if not hover else 5)
+    item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+    return item
+
+
+def _qrect(box) -> QRectF:
+    x0, y0, x1, y1 = box
+    # Give zero-width lines a visible box.
+    if x1 - x0 < 1:
+        x0, x1 = x0 - 1, x1 + 1
+    if y1 - y0 < 1:
+        y0, y1 = y0 - 1, y1 + 1
+    return QRectF(QPointF(x0, y0), QPointF(x1, y1))
+
+
 class PageView(QGraphicsView):
     currentPageChanged = Signal(int)
     zoomChanged = Signal(float)
+    selectionChanged = Signal()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -92,6 +133,17 @@ class PageView(QGraphicsView):
         self.verticalScrollBar().valueChanged.connect(self._on_scrolled)
         self.horizontalScrollBar().valueChanged.connect(self._on_scrolled)
 
+        # Selection state.
+        self.viewport().setMouseTracking(True)
+        self._selection: list[PageObject] = []
+        self._selection_items: list[QGraphicsRectItem] = []
+        self._hover_item: QGraphicsRectItem | None = None
+        self._hover_obj: PageObject | None = None
+        self._press: tuple[int, QPointF, QPoint, bool] | None = None  # page, local, pos, additive
+        self._rubber: QGraphicsRectItem | None = None
+        self._last_click: tuple[int, QPoint, int] | None = None  # page, pos, candidate index
+        self._context_actions: list[QAction | None] = []
+
     # ---------------------------------------------------------------- document
 
     def set_session(self, session: DocumentSession | None) -> None:
@@ -106,6 +158,17 @@ class PageView(QGraphicsView):
         session = self._session
         bar = self.verticalScrollBar()
         scroll = (bar.value(), self.horizontalScrollBar().value())
+        # Overlays are deleted with the scene; selected objects are stale anyway.
+        self._selection_items.clear()
+        self._hover_item = None
+        self._hover_obj = None
+        self._rubber = None
+        self._press = None
+        self._last_click = None
+        had_selection = bool(self._selection)
+        self._selection = []
+        if had_selection:
+            self.selectionChanged.emit()
         self.scene().clear()
         self._items.clear()
         self._tops.clear()
@@ -248,7 +311,9 @@ class PageView(QGraphicsView):
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key = event.key()
-        if key == Qt.Key.Key_Home:
+        if key == Qt.Key.Key_Escape and self._selection:
+            self.clear_selection()
+        elif key == Qt.Key.Key_Home:
             self.go_to_page(0)
         elif key == Qt.Key.Key_End:
             self.go_to_page(self.page_count - 1)
@@ -260,6 +325,173 @@ class PageView(QGraphicsView):
         if self._fit_mode is FitMode.WIDTH:
             self._apply_fit()
         self._schedule_render()
+
+    # -------------------------------------------------------------- selection
+
+    @property
+    def selection(self) -> list[PageObject]:
+        return list(self._selection)
+
+    def set_context_actions(self, actions: list[QAction | None]) -> None:
+        """Actions for the right-click menu (None = separator)."""
+        self._context_actions = actions
+
+    def clear_selection(self) -> None:
+        self.set_selection([])
+
+    def set_selection(self, selection: list[PageObject]) -> None:
+        self._selection = list(selection)
+        for item in self._selection_items:
+            self.scene().removeItem(item)
+        self._selection_items = [
+            _overlay(_qrect(obj.display_bbox), self._items[obj.page], hover=False)
+            for obj in self._selection if obj.page < len(self._items)]
+        self.selectionChanged.emit()
+
+    def select_all_on_page(self, index: int | None = None) -> None:
+        index = self._current if index is None else index
+        if self._session is not None and 0 <= index < len(self._items):
+            self.set_selection(objects.page_objects(self._session, index))
+
+    def objects_on_page(self, index: int) -> list[PageObject]:
+        if self._session is None or not 0 <= index < len(self._items):
+            return []
+        return objects.page_objects(self._session, index)
+
+    def page_at(self, pos: QPoint) -> tuple[int, QPointF] | None:
+        """(page index, point in page coordinates) under a viewport position."""
+        if not self._items:
+            return None
+        scene = self.mapToScene(pos)
+        index = self._page_at_y(scene.y())
+        item = self._items[index]
+        local = item.mapFromScene(scene)
+        if item.boundingRect().contains(local):
+            return index, local
+        return None
+
+    def candidates_at(self, pos: QPoint) -> tuple[int, list[PageObject]] | None:
+        hit = self.page_at(pos)
+        if hit is None:
+            return None
+        index, local = hit
+        return index, objects.objects_at(self.objects_on_page(index), local.x(), local.y())
+
+    def click_select(self, pos: QPoint, *, additive: bool = False) -> PageObject | None:
+        """Select the object under ``pos`` (cycling on repeated clicks). Returns it."""
+        found = self.candidates_at(pos)
+        if found is None or not found[1]:
+            if not additive:
+                self.clear_selection()
+            self._last_click = None
+            return None
+        index, candidates = found
+        choice = 0
+        if self._last_click is not None:
+            last_page, last_pos, last_choice = self._last_click
+            if last_page == index and (last_pos - pos).manhattanLength() <= SAME_SPOT:
+                choice = (last_choice + 1) % len(candidates)
+        self._last_click = (index, QPoint(pos), choice)
+        obj = candidates[choice]
+        if additive:
+            current = [o for o in self._selection if o is not obj]
+            if len(current) == len(self._selection):
+                current.append(obj)
+            self.set_selection(current)
+        else:
+            self.set_selection([obj])
+        return obj
+
+    def _set_hover(self, obj: PageObject | None) -> None:
+        if obj is self._hover_obj:
+            return
+        if self._hover_item is not None:
+            self.scene().removeItem(self._hover_item)
+            self._hover_item = None
+        self._hover_obj = obj
+        if obj is not None and obj.page < len(self._items):
+            self._hover_item = _overlay(_qrect(obj.display_bbox), self._items[obj.page],
+                                        hover=True)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() != Qt.MouseButton.LeftButton or self._session is None:
+            super().mousePressEvent(event)
+            return
+        self.setFocus()
+        pos = event.position().toPoint()
+        additive = bool(event.modifiers() & (Qt.KeyboardModifier.ControlModifier
+                                             | Qt.KeyboardModifier.ShiftModifier))
+        found = self.candidates_at(pos)
+        if found is not None and found[1]:
+            self.click_select(pos, additive=additive)
+        elif found is not None:
+            # Empty page space: maybe the start of a rubber-band drag.
+            self._press = (found[0], self.page_at(pos)[1], pos, additive)
+            if not additive:
+                self.clear_selection()
+            self._last_click = None
+        elif not additive:
+            self.clear_selection()
+        event.accept()
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        pos = event.position().toPoint()
+        if self._press is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            index, start, press_pos, _additive = self._press
+            if self._rubber is None and (pos - press_pos).manhattanLength() < DRAG_THRESHOLD:
+                return
+            item = self._items[index]
+            end = item.mapFromScene(self.mapToScene(pos))
+            rect = QRectF(start, end).normalized().intersected(item.boundingRect())
+            if self._rubber is None:
+                self._rubber = _overlay(rect, item, hover=True)
+            else:
+                self._rubber.setRect(rect)
+            event.accept()
+            return
+        if not event.buttons() and self._session is not None:
+            found = self.candidates_at(pos)
+            self._set_hover(found[1][0] if found and found[1] else None)
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and self._press is not None:
+            index, _start, _pos, additive = self._press
+            self._press = None
+            if self._rubber is not None:
+                r = self._rubber.rect()
+                self.scene().removeItem(self._rubber)
+                self._rubber = None
+                inside = objects.objects_in_rect(
+                    self.objects_on_page(index), (r.left(), r.top(), r.right(), r.bottom()))
+                if additive:
+                    inside = self._selection + [o for o in inside if o not in self._selection]
+                self.set_selection(inside)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        # Reserved for in-place text editing (Phase 5); behave like a click for now.
+        self.mousePressEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._set_hover(None)
+        super().leaveEvent(event)
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        if self._session is None or not self._context_actions:
+            return
+        found = self.candidates_at(event.pos())
+        if found and found[1] and not any(o in self._selection for o in found[1]):
+            self.set_selection([found[1][0]])
+        menu = QMenu(self)
+        for action in self._context_actions:
+            if action is None:
+                menu.addSeparator()
+            else:
+                menu.addAction(action)
+        menu.exec(event.globalPos())
 
     # -------------------------------------------------------------- rendering
 

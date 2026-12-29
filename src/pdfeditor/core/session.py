@@ -14,12 +14,15 @@ from __future__ import annotations
 import itertools
 import os
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypeVar
 
 import pymupdf
+
+T = TypeVar("T")
 
 UNDO_BUDGET_BYTES = 1024 * 1024 * 1024   # total size of undo + redo snapshots
 MAX_UNDO_STEPS = 100
@@ -92,6 +95,7 @@ class DocumentSession:
         self._state = 0          # id of the current document state
         self._saved_state = 0    # id of the state that matches the file on disk
         self._in_edit = False
+        self._cache: dict[object, object] = {}
         self._refresh_sizes()
 
     @classmethod
@@ -127,8 +131,16 @@ class DocumentSession:
         return self._state != self._saved_state
 
     def _refresh_sizes(self) -> None:
+        # Called after every change of the live document (edit, undo, redo, save).
         # Display sizes in points, with /Rotate already applied.
         self._sizes = [(page.rect.width, page.rect.height) for page in self._doc]
+        self._cache.clear()
+
+    def cached(self, key: object, compute: Callable[[], T]) -> T:
+        """Memoize a derived value until the document next changes."""
+        if key not in self._cache:
+            self._cache[key] = compute()
+        return self._cache[key]  # type: ignore[return-value]
 
     # ---------------------------------------------------------------- rendering
 

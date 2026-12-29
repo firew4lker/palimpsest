@@ -144,6 +144,11 @@ def wm_artifact(path: Path) -> None:
         b"EMC\n"
         b"Q\n"
     )
+    _append_raw_content(data, stream, path)
+
+
+def _append_raw_content(data: bytes, stream: bytes, path: Path) -> None:
+    """Append a raw content stream to every page; /FWm is Helvetica in it."""
     with pikepdf.open(io.BytesIO(data)) as pdf:
         font = pdf.make_indirect(pikepdf.Dictionary(
             Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1,
@@ -197,6 +202,37 @@ def wm_repeated_text(path: Path) -> None:
     doc.save(path)
 
 
+OVERLAP_BODY = [f"Body line {n} sits under the watermark." for n in range(8)]
+
+
+def overlap(path: Path) -> None:
+    """Overlapping content for precise deletion tests (one page):
+
+    * a light filled rectangle (drawing) behind body text;
+    * body text lines under a large rotated "CONFIDENTIAL" text watermark;
+    * "Hello World" drawn by two separate Tj operators in one text object;
+    * a 2x2 inline image (BI ... EI);
+    * a stroked line across the page.
+    """
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.draw_rect(pymupdf.Rect(50, 300, 545, 560), color=None, fill=(0.93, 0.95, 1.0))
+    _write_lines(page, OVERLAP_BODY, top=340, fontsize=11)
+    center = _watermark_center(page)
+    page.insert_text((center.x - 200, center.y - 100), "CONFIDENTIAL", fontsize=64,
+                     color=(0.8, 0.8, 0.8), fill_opacity=0.5,
+                     morph=(pymupdf.Point(center.x, center.y - 100), pymupdf.Matrix(30)))
+    page.draw_line((50, 600), (545, 600), color=(0.8, 0, 0), width=1.5)
+    stream = (
+        b"BT /FWm 18 Tf 72 120 Td (Hello ) Tj (World) Tj ET\n"
+        b"q 60 0 0 60 400 650 cm\n"
+        b"BI /W 2 /H 2 /CS /RGB /BPC 8 ID\n"
+        + bytes([255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0]) +
+        b"\nEI\nQ\n"
+    )
+    _append_raw_content(doc.tobytes(), stream, path)
+
+
 def rotated_pages(path: Path) -> None:
     """Four pages with /Rotate 0, 90, 180 and 270."""
     doc = pymupdf.open()
@@ -233,6 +269,7 @@ FIXTURES = {
     "wm_ocg": wm_ocg,
     "wm_xobject": wm_xobject,
     "wm_repeated_text": wm_repeated_text,
+    "overlap": overlap,
     "rotated_pages": rotated_pages,
     "encrypted": encrypted,
     "ten_pages": ten_pages,

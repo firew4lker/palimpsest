@@ -8,11 +8,12 @@ from pathlib import Path
 from PySide6.QtCore import QMimeData, QSettings, Qt
 from PySide6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent, QIcon, QKeySequence
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
-    QSpinBox, QSplitter, QStackedWidget,
+    QApplication, QComboBox, QFileDialog, QInputDialog, QLabel, QLineEdit, QMainWindow,
+    QMessageBox, QSpinBox, QSplitter, QStackedWidget,
 )
 
-from pdfeditor.core import pages
+from pdfeditor.core import objects, pages
+from pdfeditor.core.objects import Kind, ObjectError
 from pdfeditor.core.pages import PageError
 from pdfeditor.core.session import DocumentError, DocumentSession, PasswordRequired, SaveError
 from pdfeditor.ui.page_view import FitMode, PageView
@@ -82,6 +83,15 @@ class MainWindow(QMainWindow):
         self.addAction(action)  # shortcuts work even when the toolbar is hidden
         return action
 
+    def _local_action(self, widget, text: str, slot, shortcut=None,
+                      icon: str | None = None) -> QAction:
+        """An action whose shortcut only works while ``widget`` has focus."""
+        action = self._action(text, slot, shortcut, icon)
+        self.removeAction(action)
+        action.setShortcutContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        widget.addAction(action)
+        return action
+
     def _create_actions(self) -> None:
         SK = QKeySequence.StandardKey
         # File
@@ -99,9 +109,20 @@ class MainWindow(QMainWindow):
                                         [QKeySequence(SK.Redo), QKeySequence("Ctrl+Y")],
                                         "edit-redo")
 
-        # Pages
-        self.delete_pages_action = self._action("&Delete Pages", self.delete_pages,
-                                                SK.Delete, "edit-delete")
+        # Objects on the page (shortcuts only while the page view has focus)
+        self.delete_selection_action = self._local_action(
+            self.page_view, "&Delete", self.delete_selection, SK.Delete, "edit-delete")
+        self.delete_everywhere_action = self._local_action(
+            self.page_view, "Delete on &All Pages", self.delete_everywhere, "Shift+Del")
+        self.select_all_action = self._local_action(
+            self.page_view, "Select &All on Page", lambda: self.page_view.select_all_on_page(),
+            SK.SelectAll, "edit-select-all")
+        self.deselect_action = self._local_action(
+            self.page_view, "Dese&lect", self.page_view.clear_selection, None)
+
+        # Pages (Delete key only while the thumbnails have focus)
+        self.delete_pages_action = self._local_action(
+            self.thumbnails, "&Delete Pages", self.delete_pages, SK.Delete, "edit-delete")
         self.rotate_left_action = self._action(
             "Rotate &Left", lambda: self.rotate_pages(-90), "Ctrl+Left", "object-rotate-left")
         self.rotate_right_action = self._action(
@@ -159,8 +180,10 @@ class MainWindow(QMainWindow):
             self.save_as_action, self.close_action, self.zoom_in_action,
             self.zoom_out_action, self.actual_size_action, self.fit_width_action,
             self.fit_page_action, self.first_page_action, self.last_page_action,
-            self.go_to_action, *self.page_actions,
+            self.go_to_action, self.select_all_action, *self.page_actions,
         ]
+        self.selection_actions = [self.delete_selection_action, self.delete_everywhere_action,
+                                  self.deselect_action]
 
     def _build_menus(self) -> None:
         bar = self.menuBar()
@@ -178,6 +201,12 @@ class MainWindow(QMainWindow):
         edit_menu = bar.addMenu("&Edit")
         edit_menu.addAction(self.undo_action)
         edit_menu.addAction(self.redo_action)
+        edit_menu.addSeparator()
+        edit_menu.addAction(self.delete_selection_action)
+        edit_menu.addAction(self.delete_everywhere_action)
+        edit_menu.addSeparator()
+        edit_menu.addAction(self.select_all_action)
+        edit_menu.addAction(self.deselect_action)
 
         pages_menu = bar.addMenu("&Pages")
         for group in ((self.delete_pages_action,),
@@ -202,11 +231,15 @@ class MainWindow(QMainWindow):
         go_menu.addSeparator()
         go_menu.addAction(self.go_to_action)
 
-        # Right-click menu on the thumbnails.
-        for action in (self.delete_pages_action, self.rotate_left_action,
+        # Right-click menu on the thumbnails (delete_pages_action is already there).
+        for action in (self.rotate_left_action,
                        self.rotate_right_action, self.move_up_action, self.move_down_action,
                        self.insert_pages_action, self.extract_pages_action):
             self.thumbnails.addAction(action)
+        # Right-click menu on the page.
+        self.page_view.set_context_actions([
+            self.delete_selection_action, self.delete_everywhere_action, None,
+            self.select_all_action])
 
         self._rebuild_recent_menu()
 
@@ -254,6 +287,7 @@ class MainWindow(QMainWindow):
     def _connect(self) -> None:
         self.page_view.currentPageChanged.connect(self._on_current_page_changed)
         self.page_view.zoomChanged.connect(lambda _z: self._update_zoom_box())
+        self.page_view.selectionChanged.connect(self._on_selection_changed)
         self.thumbnails.pageActivated.connect(self.page_view.go_to_page)
         model = self.thumbnails.thumbnail_model
         model.movePagesRequested.connect(self.move_pages_to)
@@ -389,6 +423,62 @@ class MainWindow(QMainWindow):
             self._session.redo()
             self._after_edit(None)
             self.statusBar().showMessage(f"Redid: {label}", 3000)
+
+    def delete_selection(self) -> None:
+        selection = self.page_view.selection
+        if not selection or self._session is None:
+            return
+        label = objects.delete_label(selection)
+        try:
+            objects.delete_objects(self._session, selection)
+        except ObjectError as exc:
+            self._show_error("Can't delete", str(exc))
+            return
+        self._after_edit(None)
+        self.statusBar().showMessage(label.replace("Delete", "Deleted", 1), 3000)
+
+    def delete_everywhere(self) -> None:
+        """Delete the selected objects and identical ones on every other page."""
+        selection = self.page_view.selection
+        if not selection or self._session is None:
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            matches: list[objects.PageObject] = []
+            for obj in selection:
+                matches += [m for m in objects.matching_objects(self._session, obj)
+                            if m not in matches]
+            page_count = len({m.page for m in matches})
+            label = f"Delete {len(matches)} objects on {pages.pages_label(page_count)}"
+            if len(selection) == 1:
+                label = (f"Delete {selection[0].kind.value} on "
+                         f"{pages.pages_label(page_count)}")
+            objects.delete_objects(self._session, matches, label)
+        except ObjectError as exc:
+            QApplication.restoreOverrideCursor()
+            self._show_error("Can't delete", str(exc))
+            return
+        QApplication.restoreOverrideCursor()
+        self._after_edit(None)
+        self.statusBar().showMessage(label.replace("Delete", "Deleted", 1), 3000)
+
+    def _on_selection_changed(self) -> None:
+        selection = self.page_view.selection
+        for action in self.selection_actions:
+            action.setEnabled(bool(selection))
+        if not selection:
+            self.statusBar().clearMessage()
+            return
+        if len(selection) == 1:
+            obj = selection[0]
+            message = obj.description
+            if obj.kind is Kind.IMAGE and obj.xref:
+                count = len({m.page for m in objects.matching_objects(self._session, obj)})
+                if count > 1:
+                    message += f" — appears on {count} pages"
+        else:
+            message = f"{len(selection)} objects selected"
+        self.statusBar().showMessage(message)
 
     def target_pages(self) -> list[int]:
         """Pages an action applies to: the thumbnail selection, else the current page."""
@@ -584,6 +674,8 @@ class MainWindow(QMainWindow):
         self.redo_action.setText(f"&Redo {session.redo_label}" if has_doc and session.can_redo
                                  else "&Redo")
         self.delete_pages_action.setEnabled(has_doc and session.page_count > 1)
+        for action in self.selection_actions:
+            action.setEnabled(has_doc and bool(self.page_view.selection))
 
         count = self.page_view.page_count
         self.page_box.blockSignals(True)
