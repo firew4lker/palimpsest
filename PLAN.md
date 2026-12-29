@@ -22,6 +22,7 @@ what is on the page, in the document's own fonts, and leaves the rest untouched.
 | G7 | Multi-line / paragraph editing with re-wrap | Could |
 | G8 | Undo/redo for every operation; Save / Save As | Must |
 | G9 | Move selected objects (mouse, arrow keys); cut / copy / paste them | Should |
+| G10 | Format selected text: bold, italic, font, size, colour, underline | Could |
 
 ### Non-goals
 Form creation/filling, form JavaScript, digital signatures, OCR, annotation authoring,
@@ -566,6 +567,47 @@ the guide. This plan describes the design.
   image, next to a content image that still moves). Checked on the real document: no
   image selected on the stamp, the explanation shown, the notice bar visible. The
   rebuilt AppImage passes `--self-test`.
+
+### Phase 8 — Text formatting (G10)
+Change the style of selected text in the line and paragraph editors. Groundwork that
+exists: edits are written run by run (`text_edit._write` with a merged Line of styled
+spans); paragraph editing already keeps per-character styles; fallback fonts show how to
+find an installed font with `fc-match` and embed it (`fonts.py` encoders).
+
+Steps, in order (each usable on its own):
+1. **Formatting in the editors:** the line and paragraph overlays (QTextEdit, now in
+   plain-text mode) keep per-character formats. A small toolbar over the editor (B, I, U,
+   font, size, colour) and Ctrl+B / Ctrl+I / Ctrl+U. The text's current styles are shown
+   when the editor opens; only changed ranges become new runs.
+2. **Colour:** the run's fill colour (`rg`/`g`/`k` before the text), in the colour space
+   the original used where possible.
+3. **Simulated bold and italic:** bold as fill + stroke (`2 Tr` with a line width
+   relative to the size), italic as a slanted text matrix (about 12°). Works with any
+   font, including subsets, and needs no new font. Advances stay the font's own; the
+   stroke widens the look only.
+4. **Real bold and italic:** use the document's own bold/italic variant of the family when
+   it covers every character; otherwise the installed variant (`fc-match family:bold`),
+   embedded like a fallback font; otherwise step 3. The status line says which was used.
+5. **Font and size:** a font picker (installed fonts, with the document's fonts first) and
+   a size field. Wider or narrower text uses the existing "edited text is longer" modes
+   on a line, and re-wraps in a paragraph; larger sizes can raise the line pitch.
+6. **Underline and strikethrough:** drawn as a line under or through the run, in its
+   colour, with a thickness and position from the font's metrics (`post` table). The line
+   is tied to its text (a marked-content group), so moving, editing and deleting the text
+   bring it along.
+
+Acceptance criteria:
+- ✅ Bold, italic, colour, font and size can be applied to part of a line and part of a
+  paragraph, then undone. Text outside the selection renders pixel-identically.
+- ✅ Extracted text is unchanged by formatting, and formatted text can be edited, moved,
+  copied and formatted again.
+- ✅ Real bold is used when the document has it with every character, the installed
+  variant otherwise, and simulated bold when neither exists (tested on a subset font).
+- ✅ Underlines follow their text when it moves, re-wraps or is deleted.
+- ✅ Saved files pass `qpdf --check`; tried on LibreOffice and Word output.
+
+Limits: text in images (scans) can't be formatted; a document's subset font may lack
+characters, so a formatted word may use an installed font instead.
 
 ## 6. Testing strategy
 - **Unit tests** on `core/` against generated fixtures, with no GUI.
