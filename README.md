@@ -3,7 +3,19 @@
 A focused, open-source PDF editor for Linux: edit existing text in place, delete
 images and pages, and remove watermarks. Built with Python, PySide6 (Qt 6) and PyMuPDF.
 
-See [PLAN.md](PLAN.md) for the design and roadmap.
+A *palimpsest* is a manuscript page that was scraped clean and written over, with the
+earlier writing still faintly visible underneath. Palimpsest does the same to PDF pages:
+it rewrites what is already on the page, in the document's own fonts, and leaves
+everything else exactly as it was.
+
+- Edit text in place, a line or a whole paragraph (re-wrapped, alignment and styles kept)
+- Select, delete, move, cut, copy and paste text, images and shapes
+- Delete, rotate, reorder, insert and extract pages
+- Detect and remove watermarks, with a review before anything is removed
+- Undo for everything; safe saving that keeps encryption
+
+**[User guide](docs/user-guide.md)**: usage, dependencies, shortcuts, troubleshooting.
+[PLAN.md](PLAN.md) describes the design and how each feature works.
 
 ## Setup
 

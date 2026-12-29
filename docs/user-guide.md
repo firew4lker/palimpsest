@@ -1,0 +1,461 @@
+# Palimpsest — User Guide
+
+## What is a palimpsest?
+
+A **palimpsest** (from the Greek *palímpsēstos*, "scraped again") is a manuscript page
+that was scraped or washed clean and written over. Parchment was expensive, so medieval
+scribes reused it: they rubbed out the old text with pumice or milk and wrote a new text
+on the same page. The erasing was never perfect. The earlier writing often survives
+faintly underneath the new one, and with ultraviolet light and multispectral imaging
+scholars have recovered lost works from under later texts. The best-known example is the
+Archimedes Palimpsest, a prayer book written over a copy of Archimedes' treatises.
+
+The word has come to mean anything that has been reworked while traces of its earlier
+form remain.
+
+### Why the name fits
+
+Palimpsest does to PDF files what scribes did to parchment: it **changes what is written
+on an existing page, instead of making a new one**.
+
+- **The page stays the same page.** Palimpsest doesn't convert your PDF into another format
+  and back. It removes exactly the glyphs, images or shapes you choose from the page's own
+  content and writes the new text in their place. Everything you didn't touch stays
+  exactly as it was, byte for byte where possible.
+- **The original hand is kept.** When you edit text, Palimpsest writes it in the font the
+  document already uses whenever that font can draw the characters, at the same size,
+  colour and spacing. Only characters the original font doesn't have come from a similar
+  installed font.
+- **Scraping clean.** You can remove images, drawings, text, whole pages and watermarks
+  without leaving anything behind in the file: deleted images and fonts really disappear
+  when you save.
+- **What lies beneath.** While you edit a line or a paragraph, the editor is slightly
+  see-through, so the original text shows faintly underneath, much like the old writing
+  on a palimpsest page. The app icon shows a page whose paragraph opens with a large
+  drop-cap "P", with older writing faintly visible under the new lines and a quill
+  finishing the last one.
+
+## Contents
+
+1. [Installing](#installing)
+2. [Dependencies](#dependencies)
+3. [Opening and viewing documents](#opening-and-viewing-documents)
+4. [Working with pages](#working-with-pages)
+5. [Selecting objects](#selecting-objects)
+6. [Deleting objects](#deleting-objects)
+7. [Moving objects](#moving-objects)
+8. [Cut, copy and paste](#cut-copy-and-paste)
+9. [Editing text](#editing-text)
+10. [Editing paragraphs](#editing-paragraphs)
+11. [Removing watermarks](#removing-watermarks)
+12. [Undo, saving and encrypted files](#undo-saving-and-encrypted-files)
+13. [Preferences](#preferences)
+14. [Keyboard shortcuts](#keyboard-shortcuts)
+15. [Command line](#command-line)
+16. [Troubleshooting](#troubleshooting)
+17. [Limitations](#limitations)
+18. [License](#license)
+
+## Installing
+
+### AppImage (recommended)
+
+The AppImage is a single file that contains Palimpsest and every library it needs. Make it
+executable and run it:
+
+```bash
+chmod +x Palimpsest-0.1.0-x86_64.AppImage
+./Palimpsest-0.1.0-x86_64.AppImage
+```
+
+You can pass a PDF to open: `./Palimpsest-0.1.0-x86_64.AppImage report.pdf`.
+
+The AppImage needs a glibc at least as new as the system it was built on. If it doesn't
+start on an older distribution, build it there yourself (see below), or run from source.
+
+### From source
+
+```bash
+git clone <repository> palimpsest
+cd palimpsest
+python -m venv .venv --system-site-packages
+.venv/bin/pip install -e ".[dev]"
+.venv/bin/palimpsest            # or: .venv/bin/python -m palimpsest
+```
+
+`--system-site-packages` lets the venv use libraries your distribution already provides
+(PySide6, pikepdf and fontTools on Arch, for example); pip installs only what's missing.
+
+### Building the AppImage
+
+```bash
+.venv/bin/pip install -e ".[package]"
+./packaging/build_appimage.sh
+```
+
+The result is `dist/Palimpsest-<version>-x86_64.AppImage` (about 125 MB). The first build
+downloads `appimagetool` and the AppImage runtime from the AppImage project's GitHub
+releases into `build/tools/`. Check a build with:
+
+```bash
+./dist/Palimpsest-0.1.0-x86_64.AppImage --self-test
+```
+
+## Dependencies
+
+### To run
+
+| Dependency | Version | What it's used for |
+|---|---|---|
+| Python | 3.12 or newer | the application itself |
+| [PyMuPDF](https://pymupdf.readthedocs.io/) | 1.26 or newer | rendering pages, reading text, removing content precisely, saving |
+| [pikepdf](https://pikepdf.readthedocs.io/) | 9 or newer | editing page content streams (watermark layers, moved objects) |
+| [fontTools](https://fonttools.readthedocs.io/) | 4.40 or newer | reading embedded fonts, embedding subsets of fallback fonts |
+| [PySide6](https://doc.qt.io/qtforpython-6/) (Qt 6) | 6.6 or newer | the user interface |
+
+Optional:
+
+- **fontconfig** (`fc-match`) and **installed fonts** (DejaVu, Liberation, Noto…). When
+  edited text contains a character the document's font doesn't have, Palimpsest uses
+  fontconfig to find the closest installed font. Without it, only the document's own
+  fonts and the 14 standard PDF fonts (Helvetica, Times, Courier…) are available.
+
+The AppImage bundles Python, Qt and all the libraries above. From the system it only needs
+glibc and, optionally, fontconfig and fonts.
+
+### To develop and test
+
+| Dependency | What it's used for |
+|---|---|
+| pytest 8 or newer | the test suite (`.venv/bin/python -m pytest`) |
+| qpdf | tests check saved files with `qpdf --check` |
+| LibreOffice (optional) | one paragraph test converts a document with it; skipped if missing |
+
+### To build the AppImage
+
+| Dependency | What it's used for |
+|---|---|
+| PyInstaller 6.10 or newer | freezes the application and its libraries |
+| readelf (binutils) | finds and drops bundled libraries that nothing uses |
+| appimagetool, AppImage runtime | pack the AppImage (downloaded by the build script) |
+
+## Opening and viewing documents
+
+- **Open a file** with File ▸ Open (Ctrl+O), by passing it on the command line, or by
+  dragging a PDF onto the window. File ▸ Open Recent lists the last 10 files.
+- **Scroll** through all pages continuously. The page box in the toolbar shows the current
+  page; type a number to jump there, or use Go ▸ Go to Page (Ctrl+G), First Page
+  (Ctrl+Home) and Last Page (Ctrl+End).
+- **Zoom** with Ctrl+mouse wheel, Ctrl++ and Ctrl+-, Actual Size (Ctrl+0), Fit Width
+  (Ctrl+1) and Fit Page (Ctrl+2), or the zoom box in the toolbar.
+- **Thumbnails** of every page are shown in the side panel (View ▸ Thumbnails, F4). They
+  are also where you work with pages (next section).
+
+Only the pages you can see (plus one before and after) are rendered, so even documents
+with hundreds of pages open and scroll quickly.
+
+## Working with pages
+
+Select pages in the thumbnail panel (Ctrl- and Shift-click select several), then:
+
+| Task | How |
+|---|---|
+| Delete pages | Pages ▸ Delete Pages, or Del in the thumbnail panel |
+| Rotate | Pages ▸ Rotate Left (Ctrl+Left), Rotate Right (Ctrl+Right), Rotate 180° |
+| Reorder | drag thumbnails to a new place, or Pages ▸ Move Up / Move Down (Ctrl+Shift+Up/Down) |
+| Insert pages from another PDF | Pages ▸ Insert Pages from File (Ctrl+Shift+I), or drag PDF files onto the thumbnail panel where they should go |
+| Extract pages to a new PDF | Pages ▸ Extract Pages (Ctrl+Shift+E) |
+
+The last page of a document can't be deleted (a PDF needs at least one page).
+
+## Selecting objects
+
+Everything on a page is made of **objects**: lines of text, images and vector shapes.
+Palimpsest lets you select them directly on the page.
+
+- **Hover** over the page: the object under the mouse gets a dashed outline.
+- **Click** to select it. If objects overlap, click the same spot again to cycle through
+  them.
+- **Ctrl+click** or **Shift+click** adds an object to the selection, or removes it.
+- **Drag on empty space** to draw a rectangle; everything fully inside it is selected.
+- **Ctrl+A** (Edit ▸ Select All on Page) selects everything on the current page.
+- **Esc** deselects.
+
+The status bar describes the selection, for example `Image 300×200 px` or the text of a
+line.
+
+## Deleting objects
+
+Select objects and press **Del** (Edit ▸ Delete). Only the selected objects disappear:
+text that overlaps an image, or an image under text, is left exactly as it was. The rest
+of a line keeps its position when some of its characters are removed.
+
+**Delete on All Pages** (Shift+Del) deletes the selected objects and every identical
+object on the other pages: the same image, the same text at the same position, or the same
+shape. This is the quickest way to remove a repeated logo, header or stamp.
+
+When you save, deleted images and fonts that nothing uses any more are removed from the
+file, so the file gets smaller and the data is really gone.
+
+Which key does what depends on where you are: Del deletes **objects** when the page has
+the focus, and **pages** when the thumbnail panel has it.
+
+## Moving objects
+
+- **With the mouse:** press on a selected object and drag. Pressing on an unselected object
+  selects it, so you can drag it straight away. While you drag, the objects follow the
+  mouse as a live preview; the document only changes when you release the button.
+  Hold **Shift** to keep the move horizontal or vertical, and press **Esc** to cancel.
+- **With the keyboard:** the **arrow keys** move the selection by 5 pt, and
+  **Shift+arrow** by 0.5 pt for fine adjustment. Both steps can be changed in Preferences
+  ▸ Editing. Several key presses in a row become one move, applied about 0.7 seconds after
+  the last one (or as soon as you do anything else).
+
+Each move is one undo step. Moved objects stay real PDF content: they can be edited,
+deleted and moved again at full quality, and they keep their place in the stacking order
+(something that was behind another object stays behind it).
+
+## Cut, copy and paste
+
+Edit ▸ Cut (Ctrl+X), Copy (Ctrl+C) and Paste (Ctrl+V), also in the right-click menu.
+
+- **Copy and paste** objects within a document, between pages, or into another Palimpsest
+  window. Pasting on the page the objects came from steps each copy slightly aside;
+  **Paste** from the right-click menu puts them where you clicked. Pasted objects are
+  selected, ready to move.
+- **To other applications:** copying also puts the text and a picture (PNG) of the
+  objects on the clipboard, so you can paste into a word processor or an image editor.
+- **From other applications:** paste an image you copied elsewhere (a screenshot, a
+  picture from a browser) and it is added to the page.
+
+Copy and cut work on objects from one page at a time.
+
+## Editing text
+
+Double-click a line of text, or select it and press **F2** (Edit ▸ Edit Text). An editor
+opens right over the line, with the cursor where you clicked, in a font as close as
+possible to the document's.
+
+- Type your changes, then press **Enter** or click elsewhere to apply them. **Esc**
+  cancels.
+- The label above the editor tells you what will happen: **Original font**, or
+  **⚠ Font substituted: …** when some characters need another font, and how much longer
+  the line got.
+- Edit ▸ **When Edited Text Is Longer** chooses what happens when the new text is longer
+  than the old: **Keep Length (May Run Over)**, **Shrink Font to Fit**, or **Condense to
+  Fit** (squeeze horizontally). The choice is remembered.
+
+How it works: the changed part of the line is removed and written again in the same font,
+size, colour, spacing and direction. The unchanged start of the line isn't touched at
+all. After the edit, Palimpsest reads the line back from the page, and if it doesn't say
+exactly what you typed, the edit is undone and you get an explanation. A wrong character
+is never left silently in your document.
+
+Some text can't be edited, and Palimpsest tells you why: text in Type3 (drawn) fonts,
+fonts that don't say which characters their glyphs are, and vertical text.
+
+## Editing paragraphs
+
+To change more than one line, select a line of a paragraph and press **Shift+F2** (Edit ▸
+Edit Paragraph, also in the right-click menu), or **Ctrl+double-click** it.
+
+- The whole paragraph opens in a multi-line editor that wraps at the paragraph's width,
+  with its alignment, first-line indent and line spacing.
+- Type freely; **Enter** starts a new paragraph. Apply with **Ctrl+Enter** or by clicking
+  elsewhere; **Esc** cancels.
+- The label above the editor shows the font and when the number of lines changes, for
+  example `5 lines (was 4)`.
+
+When you apply, the text is wrapped again with the font's real character widths:
+
+- Left-aligned, right-aligned, centred and justified paragraphs keep their alignment;
+  justified lines are stretched to the margin again, except the last.
+- Every character keeps its own style, so a bold or italic word stays bold or italic
+  wherever it ends up.
+- Lines that come out exactly as before are left untouched.
+- A word that was hyphenated across two lines ("sen-" / "tences") becomes one word again.
+
+Palimpsest finds a paragraph by its shape: lines in the same direction and size, evenly
+spaced, sharing a left or right edge or a centre line. A line that ends early, with room
+for the next line's first word, ends a paragraph. If the editor shows more or fewer lines
+than you expected, press Esc; nothing changes.
+
+## Removing watermarks
+
+Tools ▸ **Remove Watermarks** (Ctrl+Shift+W) scans the document and shows what it found in
+a review dialog: each candidate with a reason, a checkbox, and a before/after preview. Only
+the ticked candidates are removed, and only when you confirm; the removal is one undo
+step.
+
+It finds watermarks made in all the usual ways:
+
+| Kind | Example |
+|---|---|
+| Watermark and stamp annotations | a "DRAFT" stamp added by a PDF tool |
+| Tagged watermark content | watermarks added by Acrobat ("Artifact / Watermark") |
+| Layers named like watermarks | a layer called "Watermark", "Draft", "Confidential"… |
+| A form repeated on every page | a page stamped onto every page by a print tool |
+| Repeated text | the same large, rotated or light text on many pages |
+| Large rotated text | a diagonal "CONFIDENTIAL" on a single page |
+| Repeated images | the same transparent or large centred image on many pages |
+
+Candidates that look like ordinary headers, footers or logos are listed but not ticked.
+Watermarks that are part of a scanned image's pixels can't be removed.
+
+For anything the scan misses, select it on the page and use **Delete on All Pages**
+(Shift+Del).
+
+## Undo, saving and encrypted files
+
+- **Undo** (Ctrl+Z) and **Redo** (Ctrl+Y or Ctrl+Shift+Z) work for every change. The Edit
+  menu names the step, for example "Undo Move image". By default the last 100 steps are
+  kept, within 1 GB of memory (Preferences ▸ Memory).
+- **Save** (Ctrl+S) writes the file safely: to a temporary file first, which then replaces
+  the original, so a failed save never damages your file. Undo history is kept after
+  saving.
+- **Save As** (Ctrl+Shift+S) saves to a new file.
+- When you close a window or quit with unsaved changes, you're asked whether to save.
+- An open text or paragraph edit is applied before saving, undoing or closing.
+- **Encrypted PDFs** ask for their password when opened. Saving keeps the original
+  encryption and passwords.
+
+## Preferences
+
+Edit ▸ Preferences (Ctrl+,):
+
+| Tab | Setting | Default |
+|---|---|---|
+| View | Zoom when opening a file | Fit Width |
+| | Show the page thumbnails at start | on |
+| | Background around pages | dark grey |
+| Editing | When edited text is longer | Keep length |
+| | Show font and length information above the text editor | on |
+| | Arrow keys move objects by | 5 pt |
+| | Shift+arrow keys move them by | 0.5 pt |
+| Memory | Undo history, at most | 100 steps |
+| | Memory for undo history | 1024 MB |
+| | Memory for rendered pages | 256 MB |
+| Saving | Keep the previous version as "name.pdf.bak" | off |
+| | Compress and remove duplicate objects | on |
+
+Settings are stored in `~/.config/palimpsest/Palimpsest.conf`.
+
+## Keyboard shortcuts
+
+Every shortcut can be changed in Edit ▸ **Keyboard Shortcuts** (also in the Help menu).
+Select a command and press the new keys. A shortcut that clashes with another one is shown
+in red and must be changed before you can save.
+
+| Command | Default |
+|---|---|
+| **File** | |
+| Open | Ctrl+O |
+| Save | Ctrl+S |
+| Save As | Ctrl+Shift+S |
+| Close | Ctrl+F4 |
+| Quit | Ctrl+Q |
+| **Edit** | |
+| Undo / Redo | Ctrl+Z / Ctrl+Y |
+| Cut / Copy / Paste | Ctrl+X / Ctrl+C / Ctrl+V |
+| Edit Text | F2 (or double-click) |
+| Edit Paragraph | Shift+F2 (or Ctrl+double-click) |
+| Delete | Del |
+| Delete on All Pages | Shift+Del |
+| Select All on Page | Ctrl+A |
+| Deselect | Esc |
+| Preferences | Ctrl+, |
+| **Moving objects** | |
+| Move by 5 pt / 0.5 pt | Arrow keys / Shift+arrow keys |
+| Keep a drag straight | Shift while dragging |
+| Cancel a drag or move | Esc |
+| **Pages** (thumbnail panel) | |
+| Delete Pages | Del |
+| Rotate Left / Right | Ctrl+Left / Ctrl+Right |
+| Move Up / Down | Ctrl+Shift+Up / Ctrl+Shift+Down |
+| Insert Pages from File | Ctrl+Shift+I |
+| Extract Pages | Ctrl+Shift+E |
+| **Tools** | |
+| Remove Watermarks | Ctrl+Shift+W |
+| **View** | |
+| Zoom In / Out | Ctrl++ / Ctrl+- (or Ctrl+wheel) |
+| Actual Size | Ctrl+0 |
+| Fit Width / Fit Page | Ctrl+1 / Ctrl+2 |
+| Thumbnails | F4 |
+| **Go** | |
+| First / Last Page | Ctrl+Home / Ctrl+End |
+| Go to Page | Ctrl+G |
+
+In the text editors, the usual editing keys work on the text (Ctrl+A selects the text,
+Ctrl+Z undoes typing, Del deletes characters) rather than on the document.
+
+## Command line
+
+```text
+palimpsest [file.pdf]     open the application, optionally with a file
+palimpsest --version      print the version
+palimpsest --self-test    check that the installation works, without opening a window
+```
+
+The self-test creates a small PDF, edits its text in the original font and in a fallback
+font, deletes an image and a page, saves, reopens it and checks the result. It prints one
+line per step and ends with `self-test passed` (exit code 0) or the step that failed.
+
+## Troubleshooting
+
+- **Something went wrong:** unexpected errors are shown in a dialog that says the document
+  is still open, with **Show Details**, **Copy Report** (paste it into a bug report) and
+  **Open Log Folder**.
+- **Log files** are in `~/.local/state/palimpsest/Palimpsest/` (Help ▸ Open Log Folder).
+  `palimpsest.log` records each start with the versions of all libraries, and any errors.
+  If Palimpsest crashed hard, `crash.log` is shown once on the next start.
+- **Help ▸ About** lists the versions of Python, Qt, PyMuPDF, pikepdf and fontTools.
+- **"Font substituted" when you didn't expect it:** the document's font is a subset that
+  only contains the characters it originally used. The new characters come from an
+  installed font of the same family when there is one, so installing that font family
+  gives the best match.
+- **The app icon looks outdated** after an update: desktops cache icons; logging out and
+  in again refreshes them.
+- **Settings from before the rename:** earlier versions were called "PDF Editor". On its
+  first start Palimpsest copies settings saved under the old name, once.
+
+## Limitations
+
+Palimpsest is focused on editing what's already in a PDF. It doesn't create forms, fill
+them, run form JavaScript, sign documents, recognise text in scans (OCR) or add
+annotations.
+
+Text editing:
+
+- The editor shows the text in one style while you type (a bold word in a line appears
+  plain); the result keeps each character's style.
+- Retyped characters are not kerned, so in documents that use kerning (LibreOffice,
+  groff) the rest of an edited line may shift by up to about a quarter of a point.
+- Which fallback fonts are available depends on the fonts installed.
+
+Paragraphs:
+
+- A PDF doesn't record how wide a paragraph is, so Palimpsest uses its longest line (and
+  remembers the width of paragraphs it has wrapped itself, except centred ones).
+- A paragraph that grows adds lines below it, which may overlap what follows; nothing is
+  pushed down.
+- Shrink/Condense to Fit apply to single-line edits only.
+- Lists, drop caps, and columns with no gap between them may be grouped wrongly.
+
+Objects and watermarks:
+
+- Copy and cut take objects from one page at a time.
+- While dragging, the moved objects are drawn above everything else; their real stacking
+  order shows after the drop.
+- After a watermark layer is removed, the empty layer stays listed in the document's layer
+  list.
+- Watermarks inside the pixels of a scanned image can't be removed.
+
+Files you edit with Palimpsest may contain a few private entries (named `PDFEditor…`, from
+the app's first name) that help later edits: which font stands in for which, where moved
+objects came from, and how wide a re-wrapped paragraph is. Other PDF software ignores
+them.
+
+## License
+
+Palimpsest is free software under the **GNU Affero General Public License v3.0 or later**
+(AGPL-3.0-or-later), as required by PyMuPDF, which it is built on.
