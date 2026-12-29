@@ -8,15 +8,16 @@ from pathlib import Path
 from PySide6.QtCore import QMimeData, QSettings, Qt
 from PySide6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent, QIcon, QKeySequence
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QFileDialog, QInputDialog, QLabel, QLineEdit, QMainWindow,
-    QMessageBox, QSpinBox, QSplitter, QStackedWidget,
+    QApplication, QComboBox, QDialog, QFileDialog, QInputDialog, QLabel, QLineEdit,
+    QMainWindow, QMessageBox, QProgressDialog, QSpinBox, QSplitter, QStackedWidget,
 )
 
-from pdfeditor.core import objects, pages
+from pdfeditor.core import objects, pages, watermarks
 from pdfeditor.core.objects import Kind, ObjectError
 from pdfeditor.core.pages import PageError
 from pdfeditor.core.session import DocumentError, DocumentSession, PasswordRequired, SaveError
 from pdfeditor.ui.page_view import FitMode, PageView
+from pdfeditor.ui.dialogs.watermarks import WatermarkDialog
 from pdfeditor.ui.thumbnails import ThumbnailPanel
 
 APP_NAME = "PDF Editor"
@@ -138,6 +139,10 @@ class MainWindow(QMainWindow):
         self.extract_pages_action = self._action("E&xtract Pages…", self.extract_pages_dialog,
                                                  "Ctrl+Shift+E", "document-export")
 
+        # Tools
+        self.remove_watermarks_action = self._action(
+            "Remove &Watermarks…", self.remove_watermarks, "Ctrl+Shift+W", "edit-clear")
+
         # View
         self.zoom_in_action = self._action(
             "Zoom &In", lambda: self.page_view.zoom_by(1.25),
@@ -180,7 +185,8 @@ class MainWindow(QMainWindow):
             self.save_as_action, self.close_action, self.zoom_in_action,
             self.zoom_out_action, self.actual_size_action, self.fit_width_action,
             self.fit_page_action, self.first_page_action, self.last_page_action,
-            self.go_to_action, self.select_all_action, *self.page_actions,
+            self.go_to_action, self.select_all_action, self.remove_watermarks_action,
+            *self.page_actions,
         ]
         self.selection_actions = [self.delete_selection_action, self.delete_everywhere_action,
                                   self.deselect_action]
@@ -216,6 +222,9 @@ class MainWindow(QMainWindow):
             for action in group:
                 pages_menu.addAction(action)
             pages_menu.addSeparator()
+
+        tools_menu = bar.addMenu("&Tools")
+        tools_menu.addAction(self.remove_watermarks_action)
 
         view_menu = bar.addMenu("&View")
         for action in (self.zoom_in_action, self.zoom_out_action, self.actual_size_action,
@@ -462,6 +471,65 @@ class MainWindow(QMainWindow):
         self._after_edit(None)
         self.statusBar().showMessage(label.replace("Delete", "Deleted", 1), 3000)
 
+    def remove_watermarks(self) -> None:
+        """Detect watermarks, let the user review them, remove the chosen ones."""
+        if self._session is None:
+            return
+        candidates = self._detect_watermarks()
+        if candidates is None:
+            return
+        if not candidates:
+            self._show_info(
+                "No watermarks found",
+                "No watermarks were detected.\n\nTip: select a watermark on the page and "
+                "use Edit ▸ Delete on All Pages (Shift+Del).")
+            return
+        chosen = self._review_watermarks(candidates)
+        if not chosen:
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            report = watermarks.remove(self._session, chosen)
+        finally:
+            QApplication.restoreOverrideCursor()
+        self._after_edit(None)
+        noun = "watermark" if report.removed == 1 else "watermarks"
+        self.statusBar().showMessage(f"Removed {report.removed} {noun}", 5000)
+        if report.skipped:
+            self._show_info("Some watermarks were left in place", "\n".join(report.skipped))
+
+    def _detect_watermarks(self) -> list[watermarks.Candidate] | None:
+        """Run detection with a progress dialog. None if cancelled."""
+        count = self._session.page_count
+        dialog = QProgressDialog("Looking for watermarks…", "Cancel", 0, count, self)
+        dialog.setWindowTitle("Remove Watermarks")
+        dialog.setWindowModality(Qt.WindowModality.WindowModal)
+        dialog.setMinimumDuration(400)
+
+        class Cancelled(Exception):
+            pass
+
+        def progress(done: int, total: int) -> None:
+            dialog.setValue(done)
+            QApplication.processEvents()
+            if dialog.wasCanceled():
+                raise Cancelled
+
+        try:
+            return watermarks.detect(self._session, progress)
+        except Cancelled:
+            return None
+        finally:
+            dialog.reset()
+            dialog.deleteLater()
+
+    def _review_watermarks(self, candidates: list[watermarks.Candidate]
+                           ) -> list[watermarks.Candidate] | None:
+        dialog = WatermarkDialog(self._session, candidates, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return dialog.chosen()
+
     def _on_selection_changed(self) -> None:
         selection = self.page_view.selection
         for action in self.selection_actions:
@@ -608,6 +676,9 @@ class MainWindow(QMainWindow):
         return {QMessageBox.StandardButton.Save: "save",
                 QMessageBox.StandardButton.Discard: "discard"}.get(
                     QMessageBox.StandardButton(answer), "cancel")
+
+    def _show_info(self, title: str, message: str) -> None:
+        QMessageBox.information(self, title, message)
 
     def _show_error(self, title: str, message: str) -> None:
         QMessageBox.critical(self, title, message)

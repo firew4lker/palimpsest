@@ -13,6 +13,7 @@ glyphs/image/path are removed, even where other content overlaps it.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import Enum
@@ -57,6 +58,11 @@ class PageObject:
     stroke_color: tuple | None = None
     fill_color: tuple | None = None
     outline_only: bool = False  # DRAWING: stroked, not filled (hit only near edges)
+    font_size: float = 0.0     # TEXT: size of the line's first visible span
+    angle: float = 0.0         # TEXT: baseline direction in degrees (0 = left to right)
+    color: int = 0             # TEXT: sRGB colour as 0xRRGGBB
+    alpha: int = 255           # TEXT: opacity 0-255
+    has_mask: bool = False     # IMAGE: soft mask / transparency
 
     @property
     def description(self) -> str:
@@ -111,7 +117,10 @@ def _display(rect: pymupdf.Rect, page: pymupdf.Page) -> Box:
 
 
 def _list_text(session: DocumentSession, index: int) -> list[PageObject]:
-    page = session.doc[index]
+    return list_text_on_page(session.doc[index], index)
+
+
+def list_text_on_page(page: pymupdf.Page, index: int) -> list[PageObject]:
     objects: list[PageObject] = []
     for block in page.get_text("rawdict")["blocks"]:
         for line in block.get("lines", []):
@@ -120,18 +129,26 @@ def _list_text(session: DocumentSession, index: int) -> list[PageObject]:
             if not visible:
                 continue
             boxes = tuple(_display(pymupdf.Rect(c["bbox"]), page) for c in visible)
+            span = next(sp for sp in line["spans"] if any(not c["c"].isspace() for c in sp["chars"]))
+            cos, sin = line.get("dir", (1.0, 0.0))
             objects.append(PageObject(
                 kind=Kind.TEXT, page=index, index=len(objects),
                 bbox=tuple(line["bbox"]), display_bbox=_display(pymupdf.Rect(line["bbox"]), page),
                 hit_boxes=boxes,
                 text="".join(c["c"] for c in chars).strip(),
                 origins=tuple(tuple(c["origin"]) for c in visible),
+                font_size=float(span.get("size", 0.0)),
+                angle=math.degrees(math.atan2(-sin, cos)),  # PyMuPDF y axis points down
+                color=int(span.get("color", 0)), alpha=int(span.get("alpha", 255)),
             ))
     return objects
 
 
 def _list_images(session: DocumentSession, index: int) -> list[PageObject]:
-    page = session.doc[index]
+    return list_images_on_page(session.doc[index], index)
+
+
+def list_images_on_page(page: pymupdf.Page, index: int) -> list[PageObject]:
     objects: list[PageObject] = []
     for info in page.get_image_info(xrefs=True):
         rect = pymupdf.Rect(info["bbox"])
@@ -141,7 +158,7 @@ def _list_images(session: DocumentSession, index: int) -> list[PageObject]:
         objects.append(PageObject(
             kind=Kind.IMAGE, page=index, index=len(objects), bbox=tuple(rect),
             display_bbox=display, hit_boxes=(display,), xref=info.get("xref", 0),
-            pixel_size=(info["width"], info["height"]),
+            pixel_size=(info["width"], info["height"]), has_mask=bool(info.get("has-mask")),
         ))
     return objects
 
@@ -221,7 +238,7 @@ def delete_objects(session: DocumentSession, objects: Sequence[PageObject],
         for obj in objects:
             by_page.setdefault(obj.page, []).append(obj)
         for index, targets in sorted(by_page.items()):
-            _delete_on_page(doc[index], targets)
+            delete_on_page(doc[index], targets)
 
 
 def delete_everywhere(session: DocumentSession, obj: PageObject) -> int:
@@ -233,7 +250,11 @@ def delete_everywhere(session: DocumentSession, obj: PageObject) -> int:
     return len(pages)
 
 
-def _delete_on_page(page: pymupdf.Page, targets: list[PageObject]) -> None:
+def delete_on_page(page: pymupdf.Page, targets: list[PageObject], *, strict: bool = True) -> None:
+    """Delete ``targets`` (all on this page) inside an open edit.
+
+    With ``strict``, raise ObjectError if any target can't be located.
+    """
     texts = [t for t in targets if t.kind is Kind.TEXT]
     images = [t for t in targets if t.kind is Kind.IMAGE]
     drawings = [t for t in targets if t.kind is Kind.DRAWING]
@@ -261,6 +282,8 @@ def _delete_on_page(page: pymupdf.Page, targets: list[PageObject]) -> None:
                          image=image if images else None,
                          path=path if drawings else None)
 
+    if not strict:
+        return
     # Every selected object must have been found; otherwise roll back.
     if result.glyphs < len(origins):
         raise ObjectError("Some of the selected text could not be located in the page "
