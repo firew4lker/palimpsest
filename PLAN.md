@@ -32,7 +32,7 @@ adding them later, but no work goes into them now.
 | Font matching | fontconfig (`fc-match`) | Pick a system font that resembles a missing/subsetted font |
 | Font files | fontTools | Subset fallback fonts before embedding; Adobe Glyph List; built-in Type1/CFF encodings |
 | Tests | pytest | Core logic is Qt-free and testable headlessly |
-| Packaging (later) | AppImage or Flatpak | Single-file distribution on Linux |
+| Packaging | PyInstaller + appimagetool → AppImage | Single-file distribution on Linux |
 
 **License:** AGPL-3.0 (required by PyMuPDF; fine for a personal/open-source project).
 
@@ -106,7 +106,8 @@ PDF Editor/
 ├── pyproject.toml
 ├── src/pdfeditor/
 │   ├── __main__.py            # `python -m pdfeditor file.pdf`
-│   ├── app.py                 # QApplication setup
+│   ├── app.py                 # QApplication setup, --version, --self-test
+│   ├── resources/pdfeditor.svg  # app icon
 │   ├── core/
 │   │   ├── session.py         # DocumentSession, commands, undo/redo
 │   │   ├── pages.py           # delete / move / rotate / insert pages
@@ -115,13 +116,19 @@ PDF Editor/
 │   │   ├── text_edit.py       # in-place line editing: layout, rewrite, verify
 │   │   ├── fonts.py           # font encoders, glyph coverage, fallback fonts
 │   │   ├── watermarks.py      # watermark detectors, removal, previews
-│   │   └── content_stream.py  # pikepdf operator editing: marked content, Do
+│   │   ├── content_stream.py  # pikepdf operator editing: marked content, Do
+│   │   └── selftest.py        # end-to-end check of a build (--self-test)
 │   └── ui/
 │       ├── main_window.py
 │       ├── page_view.py       # QGraphicsView canvas, zoom, selection overlays
 │       ├── thumbnails.py      # sidebar with drag & drop reordering
 │       ├── text_overlay.py    # inline editor positioned over the PDF text
-│       └── dialogs/           # watermarks.py (review dialog); later: preferences
+│       ├── preferences.py     # Preferences (QSettings) and its dialog
+│       ├── shortcuts.py       # shortcut overrides, conflicts, shortcuts dialog
+│       ├── errors.py          # log file, error dialog, crash detection
+│       └── dialogs/           # watermarks.py (review dialog)
+├── packaging/                 # .desktop, AppStream metadata, PyInstaller spec,
+│                              # build_appimage.sh
 └── tests/
     ├── fixtures/make_fixtures.py   # generates test PDFs programmatically
     └── test_*.py
@@ -287,6 +294,57 @@ contents stream, then `page.clean_contents(sanitize=True)` to drop unused resour
 - A shared form drawn from inside other content (not via a pure wrapper) is left in place,
   and the report says on which pages.
 
+### 4.7 Preferences, shortcuts, error reporting, packaging
+**Preferences** (`ui/preferences.py`, Edit ▸ Preferences…, Ctrl+,): one `Preferences`
+dataclass, each field stored in QSettings (`view/zoom`, `edit/fit`, …); values that can't
+be read fall back to the defaults, numbers are clamped.
+- View: zoom when opening (fit width / fit page / 100%), thumbnails at start, background.
+- Editing: the "edited text is longer" mode (shared with the Edit menu), info label on/off.
+- Memory: undo steps and undo memory (`DocumentSession.set_undo_limits`, applied at once),
+  render cache size.
+- Saving: keep `name.pdf.bak` when overwriting (off), compact on save (on: `garbage=3`,
+  deflate; off: `garbage=1`, streams as they are — unused objects are always removed).
+
+**Keyboard shortcuts** (`ui/shortcuts.py`, Edit or Help ▸ Keyboard Shortcuts…): every
+named action is registered with its menu path ("File ▸ Save") and scope (window, or the
+page view / thumbnails for panel-local shortcuts). The dialog changes, removes and resets
+shortcuts; only differences from the defaults are saved (`shortcuts/<id>`). A key used by a
+window-wide command and any other command, or by two commands of the same panel, is a
+conflict: shown in red, OK disabled.
+
+**Error reporting** (`ui/errors.py`):
+- Log: `~/.local/state/pdfeditor/PDF Editor/pdfeditor.log`, rotated at 1 MB × 3; the
+  start line records all library versions.
+- Uncaught exceptions (`sys.excepthook`, `threading.excepthook`; PySide6 routes slot
+  exceptions there) are logged and shown in a dialog: the error, a note that the
+  document is still open and unsaved, and Show Details / Copy Report / Open Log Folder.
+  Busy cursors left by the failed step are restored. Errors from threads are shown on the
+  main thread.
+- Hard crashes: `faulthandler` writes to `crash.log`; the next start shows it once (the
+  file is moved to `crash-previous.log`).
+- Help ▸ About lists the versions of every library, for bug reports.
+
+**Packaging** (`packaging/`):
+- `build_appimage.sh`: PyInstaller (one folder) from `pdfeditor.spec`, an AppDir with
+  `AppRun`, desktop entry, icon and AppStream metadata, packed by `appimagetool` with the
+  type-2 runtime (both downloaded once into `build/tools/`). Output:
+  `dist/PDF-Editor-<version>-x86_64.AppImage`, about 125 MB.
+- The spec leaves out unused Qt modules, Qt plugins other than X11/Wayland, SVG/JPEG/GIF/
+  ICO, input methods (compose, IBus), and the host's KDE/GTK theme plugins; then drops every
+  bundled library that no remaining binary needs (DT_NEEDED closure via `readelf`). Python
+  packages visible only through the venv's system site-packages (scipy, pandas, sphinx…)
+  are excluded.
+- `pdfeditor --self-test` checks a build end to end without Qt: open, edit text in the
+  original and a fallback font, delete an image and a page, save, reopen.
+
+**Known limitations:**
+- The AppImage bundles the build machine's libraries, so it needs a glibc at least as new
+  as the build system's; build on an older distribution for wider compatibility.
+- Font fallback uses the host's `fc-match` and fonts (not bundled); without fontconfig,
+  only the original fonts and the standard PDF fonts are used.
+- Without the host's KDE/GTK theme plugins, the AppImage uses Qt's own style and file
+  dialogs.
+
 ## 5. Phases and acceptance criteria
 
 ### Phase 0 — Project setup ✔ done
@@ -326,8 +384,12 @@ contents stream, then `page.clean_contents(sanitize=True)` to drop unused resour
   kerning, matrices, mixed styles, stacking, opacity, 45°, rotated pages, fallback
   fonts). Also tried on LibreOffice, groff and cairo output.
 
-### Phase 6 — Polish and packaging
-- Preferences, keyboard shortcuts, error reporting, AppImage/Flatpak build.
+### Phase 6 — Polish and packaging ✔ done
+- Preferences, keyboard shortcuts, error reporting, AppImage build (Flatpak dropped for
+  now: it needs the KDE runtime and SDK, 1–2 GB, for no gain here).
+- ✅ Preferences apply and persist; shortcut changes persist and conflicts are blocked;
+  errors in slots and threads are logged and shown; a hard crash is reported on the next
+  start. The AppImage passes `--self-test` and opens and renders a PDF under X11.
 
 ### Phase 7 (optional) — Paragraph editing (G7)
 
@@ -354,3 +416,4 @@ contents stream, then `page.clean_contents(sanitize=True)` to drop unused resour
 | Snapshot undo memory on huge files | High RAM use | 1 GB budget, oldest steps dropped first |
 | PyMuPDF API changes between versions | Breakage | Pin a minimum version; wrap PyMuPDF calls inside `core/` |
 | Python 3.14 wheel availability | Setup friction | Fall back to the Arch system package |
+| AppImage built on a rolling distro | Won't start on older distros (glibc) | Build on the oldest target distro; `--self-test` to check |
