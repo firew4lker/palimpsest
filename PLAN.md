@@ -27,7 +27,7 @@ adding them later, but no work goes into them now.
 |-------|--------|-----|
 | Language | Python 3 (3.12+) | Fast development; all needed libraries have bindings |
 | GUI | PySide6 (Qt 6) | Native-looking Linux desktop UI, QGraphicsView for the page canvas |
-| PDF engine | PyMuPDF (`pymupdf`) | Rendering, text extraction with font/position info, redaction, text insertion, font handling, page ops |
+| PDF engine | PyMuPDF (`pymupdf`) | Rendering, text extraction with font/position info, MuPDF's content filter (precise object removal), text insertion, font handling, page ops |
 | Low-level PDF | pikepdf (qpdf) | Precise content-stream parsing/rewriting (watermark removal), repair of broken files |
 | Font matching | fontconfig (`fc-match`) | Pick a system font that resembles a missing/subsetted font |
 | Tests | pytest | Core logic is Qt-free and testable headlessly |
@@ -109,12 +109,13 @@ PDF Editor/
 │   ├── core/
 │   │   ├── session.py         # DocumentSession, commands, undo/redo
 │   │   ├── pages.py           # delete / move / rotate / insert pages
-│   │   ├── objects.py         # page object model + hit-testing (text, images, drawings)
-│   │   ├── images.py          # image deletion
-│   │   ├── text_edit.py       # in-place text replacement
-│   │   ├── fonts.py           # embedded-font extraction, glyph coverage, fallback matching
-│   │   ├── watermarks.py      # detection strategies + removal
-│   │   └── content_stream.py  # pikepdf-based operator-level editing
+│   │   ├── objects.py         # page objects, hit-testing, delete / delete everywhere
+│   │   ├── content_filter.py  # precise glyph/image/path removal via MuPDF's filter
+│   │   ├── text_edit.py       # in-place text replacement              (Phase 5)
+│   │   ├── fonts.py           # embedded fonts, glyph coverage, fallback (Phase 5)
+│   │   ├── watermarks.py      # detection strategies + removal         (Phase 4)
+│   │   └── content_stream.py  # pikepdf operator-level editing, only if (Phase 4)
+│   │                          #   the content filter can't do the job
 │   └── ui/
 │       ├── main_window.py
 │       ├── page_view.py       # QGraphicsView canvas, zoom, selection overlays
@@ -140,23 +141,47 @@ PDF Editor/
 - PDF coordinates ↔ screen coordinates go through one transform helper (handles zoom and
   page rotation) so hit-testing and overlays always line up.
 
-### 4.2 Object model and selection
-For the current page, build a list of selectable objects:
-- **Text:** spans/lines from `page.get_text("rawdict")` (font name, size, flags, colour,
-  origin/baseline, bbox, per-character boxes).
-- **Images:** `page.get_image_info(xrefs=True)` (bbox, xref, transform).
-- **Vector drawings:** `page.get_drawings()` (paths with bounding rects).
+### 4.2 Object model and selection (`objects.py`)
+For each page, a cached list of selectable objects (recomputed after every change):
+- **Text lines** from `page.get_text("rawdict")`: text, per-character boxes (for hit-testing)
+  and per-glyph **origins** (for deletion).
+- **Images** from `page.get_image_info(xrefs=True)`: box, xref (0 = inline image), pixel size.
+- **Vector drawings** from `page.get_drawings()`: box, fill/stroke type, colours, width.
 
-Click → topmost object under the cursor; Tab cycles through overlapping objects; a
-rubber-band drag selects several. Selection is drawn as overlay rectangles.
+Each object has its box in unrotated page coordinates (to find it in the content) and in
+displayed coordinates (for the page view).
 
-### 4.3 Deleting images
-- Redaction restricted to images: `add_redact_annot(bbox)` then
-  `apply_redactions(images=REMOVE, graphics=NONE, text=NONE)`. Text and graphics under the
-  image are untouched.
-- When the same image xref appears on several pages (logos, background images), offer
-  "delete on all N pages".
-- Full save with garbage collection removes the image data from the file.
+Selection:
+- Hover shows a dashed outline. A click selects the best candidate: text first, then the
+  smallest object. Unfilled outlines only count near their edges.
+- Clicking the same spot again cycles through overlapping objects.
+- Ctrl/Shift-click adds or removes; a rubber-band drag on empty space selects everything
+  fully inside it; Ctrl+A selects all on the page; Esc deselects.
+- Selection is drawn as overlay rectangles that are children of the page item.
+
+### 4.3 Deleting text, images and drawings (`content_filter.py`)
+Deletion runs **MuPDF's content-stream filter** (`pdf_filter_page_contents` with a sanitize
+filter, the machinery behind its redaction) with Python callbacks that decide per drawing
+operation whether to drop it:
+- **Glyphs** are matched by their exact origin point (tolerance 0.05 pt), so text that
+  overlaps the target is never removed. Removed glyphs are replaced by positioning
+  adjustments, so the rest of the line keeps its exact position.
+- **Images** are matched by box (0.5 pt); **paths** by box, allowing for half the stroke
+  width (1 pt).
+- Nested Form XObjects are filtered too. A form shared with other pages is copied first
+  (`instance_forms`), so edits stay on the page being edited.
+- Unused resources are dropped, so after a save with garbage collection a deleted image's
+  data is really gone from the file.
+- If any selected object can't be located, the edit raises and is rolled back: nothing is
+  ever partially deleted.
+
+**Delete on all pages** (Shift+Del) finds identical objects on every page (images by xref;
+text by same string and position within 2 pt; drawings by type, position, colours and
+width) and deletes them in one undo step.
+
+Redaction (`apply_redactions`) was tried and **rejected** (2026-12-29): it removes every
+character whose box overlaps the redaction area, even a tiny one. Deleting a big rotated
+watermark word also deleted the body text underneath.
 
 ### 4.4 Deleting pages and other page operations
 Directly with PyMuPDF: `delete_page(s)`, `move_page`, `set_rotation`, `insert_pdf` (from
@@ -171,8 +196,8 @@ key, and drag-and-drop reordering.
    same size, colour, and the closest font available to Qt. A faint render of the original
    stays visible for alignment.
 3. On commit:
-   a. **Remove original glyphs:** a redaction over the line's (slightly shrunk) bbox with
-      `text=REMOVE, images=NONE, graphics=NONE`, so backgrounds, lines and images survive.
+   a. **Remove original glyphs** with the content filter (§4.3), matched by origin, so
+      backgrounds, lines, images and overlapping text survive.
    b. **Pick a font** (`fonts.py`):
       - Extract the embedded font (`doc.extract_font(xref)`).
       - If it isn't a subset, or the subset contains every glyph the new text needs
@@ -186,9 +211,6 @@ key, and drag-and-drop reordering.
 4. The whole thing is one undo step.
 
 **Known hard cases (detect and warn, don't silently mangle):**
-- Redaction removes *every* character whose box overlaps the rectangle. Use tight
-  per-character boxes and verify afterwards (re-extract and compare) that neighbouring
-  text survived.
 - Type3 fonts and fonts without a usable Unicode mapping: editing is disabled for those
   spans, with an explanation.
 - Rotated or skewed text: supported for 90° multiples first; arbitrary angles later.
@@ -207,17 +229,19 @@ thumbnails and before/after previews. Nothing is removed until the user confirms
 | Watermark/Stamp annotations | `page.annots()` of type Watermark, Stamp, or FreeText repeated on many pages | `page.delete_annot` |
 | Tagged artifacts | Content-stream marked content `/Artifact <</Subtype /Watermark>>` (pikepdf) | Drop the `BDC … EMC` block from the stream |
 | Optional content (layers) | OCGs named like "Watermark" | Remove the layer's content, or just turn it off |
-| Shared Form XObject | Same XObject drawn on ≥ 50% of pages, often semi-transparent or rotated | Remove its `Do` operator on each page |
-| Repeated text | Same string at roughly the same position on ≥ 50% of pages, often large/rotated/light | Text redaction per page (as in 4.5a) |
-| Repeated image | Same image xref at the same bbox on many pages | Image deletion (4.3) |
+| Shared Form XObject | Same XObject drawn on ≥ 50% of pages, often semi-transparent or rotated | Remove its contents per page with the content filter, or its `Do` operator |
+| Repeated text | Same string at roughly the same position on ≥ 50% of pages, often large/rotated/light | Delete everywhere (§4.3) |
+| Repeated image | Same image xref at the same bbox on many pages | Delete everywhere (§4.3) |
 | Pixels inside a scanned image | — | **Not supported** (would need image inpainting) |
 
-Manual fallback: select any object, then "Delete on all pages where it appears" (matched
-by xref, or by text + position).
+Manual fallback (already built in Phase 3): select any object, then Delete on All Pages.
 
-Content-stream editing (`content_stream.py`): save the fitz document to bytes → open in
-pikepdf → `parse_content_stream` / edit operators / `unparse_content_stream` → write back
-→ reload into fitz. Undo works through the same snapshots as every other edit (see §3).
+Where the content filter can't express a removal (for example a whole `BDC … EMC` marked
+content block), use content-stream editing (`content_stream.py`): parse the page's
+contents with pikepdf (`parse_content_stream`), drop operators, `unparse_content_stream`,
+and write the result back with PyMuPDF (new contents stream, then
+`page.clean_contents(sanitize=True)` to drop unused resources). Undo works through the same
+snapshots as every other edit (see §3).
 
 ## 5. Phases and acceptance criteria
 
@@ -237,9 +261,11 @@ pikepdf → `parse_content_stream` / edit operators / `unparse_content_stream` �
   unsaved-changes prompt.
 - ✅ Every page op can be undone and redone; the saved file opens correctly in other viewers.
 
-### Phase 3 — Selection and deleting images and graphics (G3, G6)
+### Phase 3 — Selection and deleting images and graphics (G3, G6) ✔ done
 - Object model + hit-testing; selection overlays; Delete key; "delete on all pages".
 - ✅ Deleting an image leaves text and graphics intact; file size drops after save.
+- The Delete key depends on focus: selected objects in the page view, pages in the
+  thumbnails.
 
 ### Phase 4 — Watermarks (G4)
 - All detectors in §4.6; review dialog with preview; manual "delete everywhere".
@@ -260,7 +286,7 @@ pikepdf → `parse_content_stream` / edit operators / `unparse_content_stream` �
 - **Unit tests** on `core/` against generated fixtures, with no GUI.
 - **Text round-trip checks:** after an edit, `get_text()` returns the expected string.
 - **Render diffs:** render the page before and after an operation; pixels outside the
-  edited region must stay (nearly) identical. This catches collateral redaction damage.
+  edited region must stay (nearly) identical. This catches collateral damage.
 - **Real-world corpus:** a local, git-ignored folder of your own PDFs for manual checks
   (scanned docs, Word/LibreOffice exports, LaTeX output, browser "Print to PDF").
 - **Validity:** every saved output opens with `qpdf --check` with no errors.
@@ -270,7 +296,9 @@ pikepdf → `parse_content_stream` / edit operators / `unparse_content_stream` �
 | Risk | Impact | Mitigation |
 |------|--------|-----------|
 | Subset fonts lack glyphs for new text | Substituted font looks slightly different | Reuse when possible, good fc-match fallback, visible indicator |
-| Redaction removes overlapping neighbouring text | Collateral damage | Tight boxes, post-edit verification, render-diff tests |
+| Deleting removes overlapping content | Collateral damage | Content filter matches glyph origins / exact boxes; roll back if a target isn't found; tests with overlapping fixtures |
+| Content filter uses PyMuPDF internals (`_make_PdfFilterOptions`, `_as_pdf_page`) | Breakage on PyMuPDF upgrades | Isolated in `content_filter.py`; covered by tests |
+| Delete everywhere on large documents | Slow (≈6 s for text on 500 pages) | Busy cursor; add progress feedback if needed |
 | Watermark heuristics: false positives | Real content removed | Mandatory review dialog with preview; undo |
 | Mixing fitz and pikepdf (round-trips) | Slow on large files | Round-trip only for content-stream ops |
 | Snapshot undo memory on huge files | High RAM use | 1 GB budget, oldest steps dropped first |
