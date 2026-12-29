@@ -3,6 +3,12 @@
 A focused, open-source (AGPL-3.0) PDF editor for Linux, inspired by Master PDF Editor 4,
 covering only the editing features that matter for this project.
 
+**The name.** A palimpsest is a manuscript page scraped clean and written over, with the
+earlier writing still faintly visible. The app does the same to PDF pages: it rewrites
+what is on the page, in the document's own fonts, and leaves the rest untouched. Until
+2026-12-29 it was called "PDF Editor". The private keys it writes into PDFs keep the old
+`PDFEditor…` prefix, so files edited before the rename keep working.
+
 ## 1. Goals
 
 | # | Feature | Priority |
@@ -104,11 +110,13 @@ other than in an operation", and later phases depend on text extraction.
 ```
 PDF Editor/                     # the repository folder
 ├── PLAN.md
+├── README.md                  # the name, features, setup, build
 ├── pyproject.toml
+├── docs/user-guide.md         # usage, dependencies, shortcuts, troubleshooting
 ├── src/palimpsest/
 │   ├── __main__.py            # `python -m palimpsest file.pdf`
 │   ├── app.py                 # QApplication setup, --version, --self-test
-│   ├── resources/palimpsest.svg  # app icon
+│   ├── resources/palimpsest.svg  # app icon (manuscript page, drop-cap P, quill)
 │   ├── core/
 │   │   ├── session.py         # DocumentSession, commands, undo/redo
 │   │   ├── pages.py           # delete / move / rotate / insert pages
@@ -424,6 +432,22 @@ conflict: shown in red, OK disabled.
   file is moved to `crash-previous.log`).
 - Help ▸ About lists the versions of every library, for bug reports.
 
+**Settings and the rename:** settings are stored under `palimpsest/Palimpsest`
+(`~/.config/palimpsest/Palimpsest.conf`). On start, `app.migrate_settings` copies the
+values saved under the old name (`pdfeditor/PDF Editor`), once: only while the new
+settings are still empty.
+
+**Icon:** `resources/palimpsest.svg`, a parchment page whose paragraph opens with an
+ink-blue drop-cap "P", with faint older writing beneath the lines and a quill at the end of
+the last one. It uses no text elements, so it renders the same everywhere (checked with
+Qt's SVG renderer and rsvg at 256, 64, 32 and 16 px). The window icon prefers an
+installed theme icon named `palimpsest`, then the bundled SVG.
+
+**Documentation:** `docs/user-guide.md` is for users. It explains the name, installing,
+dependencies, every feature, preferences, shortcuts, the command line, troubleshooting
+and limitations. The README gives the name, a feature list, setup and build, and links to
+the guide. This plan describes the design.
+
 **Packaging** (`packaging/`):
 - `build_appimage.sh`: PyInstaller (one folder) from `palimpsest.spec`, an AppDir with
   `AppRun`, desktop entry, icon and AppStream metadata, packed by `appimagetool` with the
@@ -509,6 +533,13 @@ conflict: shown in red, OK disabled.
   justified lines reach the margin again; hard line breaks start new indented paragraphs.
   Words hyphenated across lines are joined. Saved files pass `qpdf --check`. Also tried on
   LibreOffice output (justified, bold and italic words) and on groff output.
+
+### After Phase 7 — Name, icon, documentation ✔ done
+- Renamed to Palimpsest: display name, package and command, packaging files, settings
+  (copied over once), AppImage file name. See the note under the title.
+- New app icon; a user guide (`docs/user-guide.md`) and an updated README.
+- ✅ 381 tests pass; the rebuilt AppImage passes `--self-test`, shows the new icon and
+  name, and starts on Wayland with the old settings carried over.
 
 ## 6. Testing strategy
 - **Unit tests** on `core/` against generated fixtures, with no GUI.
