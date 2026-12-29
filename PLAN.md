@@ -30,6 +30,7 @@ adding them later, but no work goes into them now.
 | PDF engine | PyMuPDF (`pymupdf`) | Rendering, text extraction with font/position info, MuPDF's content filter (precise object removal), text insertion, font handling, page ops |
 | Low-level PDF | pikepdf (qpdf) | Precise content-stream parsing/rewriting (watermark removal), repair of broken files |
 | Font matching | fontconfig (`fc-match`) | Pick a system font that resembles a missing/subsetted font |
+| Font files | fontTools | Subset fallback fonts before embedding; Adobe Glyph List; built-in Type1/CFF encodings |
 | Tests | pytest | Core logic is Qt-free and testable headlessly |
 | Packaging (later) | AppImage or Flatpak | Single-file distribution on Linux |
 
@@ -111,8 +112,8 @@ PDF Editor/
 │   │   ├── pages.py           # delete / move / rotate / insert pages
 │   │   ├── objects.py         # page objects, hit-testing, delete / delete everywhere
 │   │   ├── content_filter.py  # precise glyph/image/path removal via MuPDF's filter
-│   │   ├── text_edit.py       # in-place text replacement              (Phase 5)
-│   │   ├── fonts.py           # embedded fonts, glyph coverage, fallback (Phase 5)
+│   │   ├── text_edit.py       # in-place line editing: layout, rewrite, verify
+│   │   ├── fonts.py           # font encoders, glyph coverage, fallback fonts
 │   │   ├── watermarks.py      # watermark detectors, removal, previews
 │   │   └── content_stream.py  # pikepdf operator editing: marked content, Do
 │   └── ui/
@@ -187,37 +188,66 @@ Directly with PyMuPDF: `delete_page(s)`, `move_page`, `set_rotation`, `insert_pd
 another file), `select` (bulk reorder). The thumbnail panel supports multi-select, Delete
 key, and drag-and-drop reordering.
 
-### 4.5 In-place text editing (core feature)
-**Flow:**
-1. The user double-clicks text. The containing **line** is selected; the span under the
-   cursor sets the style.
-2. An inline editor (`text_overlay.py`) appears exactly over the line, styled to match:
-   same size, colour, and the closest font available to Qt. A faint render of the original
-   stays visible for alignment.
-3. On commit:
-   a. **Remove original glyphs** with the content filter (§4.3), matched by origin, so
-      backgrounds, lines, images and overlapping text survive.
-   b. **Pick a font** (`fonts.py`):
-      - Extract the embedded font (`doc.extract_font(xref)`).
-      - If it isn't a subset, or the subset contains every glyph the new text needs
-        (`Font.has_glyph`), reuse it, which is pixel-identical.
-      - Otherwise fall back to a system font matched by family name and bold/italic/serif
-        flags through `fc-match`, and show a small "font substituted" indicator.
-   c. **Write the new text** with `page.insert_text` at the original baseline origin,
-      same size, colour, and rotation (taken from the line direction).
-   d. **Fit option:** if the new text is wider than the original, offer
-      keep-overflow / shrink-to-fit / condense (character spacing).
-4. The whole thing is one undo step.
+### 4.5 In-place text editing (`text_edit.py`, `fonts.py`)
+**Flow (UI):** double-click a text line (or select it and press F2). An inline editor
+(`text_overlay.py`, a QLineEdit in a QGraphicsProxyWidget on the page) appears over the
+line, rotated to its direction, in the closest Qt font at the same size, colour, spacing
+and horizontal scale; its slightly see-through background shows the original faintly.
+A label above it says "Original font" or "⚠ Font substituted: …" and how much longer
+the line got. Enter or a click elsewhere applies; Esc cancels. Open edits are applied
+before save, undo, close. Edit ▸ When Edited Text Is Longer: Keep Length / Shrink Font to
+Fit / Condense to Fit (remembered). Each edit is one undo step, "Edit text".
 
-**Known hard cases (detect and warn, don't silently mangle):**
-- Type3 fonts and fonts without a usable Unicode mapping: editing is disabled for those
-  spans, with an explanation.
-- Rotated or skewed text: supported for 90° multiples first; arbitrary angles later.
-- Kerning, ligatures (ﬁ, ﬂ), right-to-left and CJK scripts: best-effort; check with fixtures.
+**Reading the line:** from `rawdict`, per span: the font resource (matched by name:
+exact, then prefix, then any font that can encode the text), the vertical size (from
+glyph-box heights), and horizontal scale, character spacing and word spacing (a robust
+line fit of glyph gaps against the font's widths; kerning pairs are outliers).
+
+**Applying an edit:**
+1. Diff old and new text. The unchanged start stays in the page untouched; from the
+   first changed character to the end of the line, glyphs are removed with the content
+   filter (§4.3, by origin).
+2. Glyphs are rewritten: the new characters advance by the font's widths plus the
+   measured spacing; the unchanged end keeps its exact original positions, shifted by
+   the change in width (TJ adjustments; spacing written as `Tc`/`Tw` so extraction sees
+   words). Colour, opacity (ExtGState), size, `Tz` and direction (`Tm`) are kept.
+3. **Font per character** (`fonts.py`):
+   - The line's own font when it can draw the character: `font_encoder` reads the
+     encoding (Identity-H + ToUnicode; simple fonts: base encoding, Differences,
+     ToUnicode, or the embedded Type1/CFF font's built-in encoding) and which glyphs a
+     subset really contains (TrueType `glyf`, Type1 CharStrings, CFF charset; codes with
+     zero width count as missing). Pixel-identical, adds nothing to the file.
+   - Else another font on the line of the same family *and* weight/slant.
+   - Else a fallback: a standard PDF font when the original is Helvetica/Times/Courier;
+     the installed font of the same family (fontconfig), embedded as a fontTools subset of
+     the needed glyphs; a metric-compatible standard font (Arial → Helvetica…); finally
+     any installed font that has the characters (searched by charset). Fonts we add carry
+     a private `/PDFEditorStandInFor` key naming the original, so later edits go back to
+     the original font when it can draw the text.
+4. **Placement:** the new text goes into the content stream right after the glyph that
+   preceded the removed ones (counted during filtering): inside its text object when
+   the next text operator repositions anyway (the line matrix is restored), else after
+   the text object. Reading order and stacking order are kept. CTM at that point is
+   undone with an inverse `cm`.
+5. **Fit:** if the line got longer and Shrink/Condense is chosen, the whole line is
+   rewritten and scaled evenly (size or `Tz`) back to its old width, at least 50%.
+6. **Verify:** the page is read back along the line's baseline; if the visible
+   characters aren't exactly the new text, the edit is rolled back with an error. This
+   catches encodings read differently from MuPDF.
+
+**Refused, with an explanation:** Type3 fonts, fonts whose glyphs have no known
+characters (no ToUnicode and unknown glyph names), vertical text, and text whose
+characters MuPDF reports as unknown.
+
+**Known limitations:**
+- The editor shows the whole line in one style while typing (a bold word in the middle
+  appears plain until applied; the result keeps it bold).
+- Retyped characters are not kerned; producers that kern (groff, LibreOffice) shift
+  the rest of the line by up to ~0.25 pt.
+- Substituted characters depend on installed fonts.
 
 **Later (G7) — paragraph editing:** group lines into blocks (shared left edge, line pitch,
-font), edit the block in a multi-line editor, re-wrap with `page.insert_htmlbox` or our
-own line breaker using the font's glyph widths.
+font), edit the block in a multi-line editor, re-wrap using the font's glyph widths.
 
 ### 4.6 Watermark detection and removal (`watermarks.py`)
 Tools ▸ Remove Watermarks (Ctrl+Shift+W) scans the document (progress bar, cancellable) and
@@ -288,10 +318,13 @@ contents stream, then `page.clean_contents(sanitize=True)` to drop unused resour
 - After removal, every page matches a clean copy to within 0.05% of pixels; clean
   fixtures produce no ticked candidates.
 
-### Phase 5 — In-place text editing (G5)
+### Phase 5 — In-place text editing (G5) ✔ done
 - Inline editor, font reuse/fallback, fit options, warnings for unsupported fonts.
 - ✅ Editing a word in each text fixture gives the expected extracted text; unchanged
   neighbouring text is preserved; original font reused whenever glyphs allow.
+- Change-and-revert round trips render pixel-identically on 17 cases (spacing, scaling,
+  kerning, matrices, mixed styles, stacking, opacity, 45°, rotated pages, fallback
+  fonts). Also tried on LibreOffice, groff and cairo output.
 
 ### Phase 6 — Polish and packaging
 - Preferences, keyboard shortcuts, error reporting, AppImage/Flatpak build.
@@ -311,7 +344,8 @@ contents stream, then `page.clean_contents(sanitize=True)` to drop unused resour
 
 | Risk | Impact | Mitigation |
 |------|--------|-----------|
-| Subset fonts lack glyphs for new text | Substituted font looks slightly different | Reuse when possible, good fc-match fallback, visible indicator |
+| Subset fonts lack glyphs for new text | Substituted font looks slightly different | Per-character fallback: same family and style first, subset-embedded; visible indicator |
+| Font encoding misread | Wrong glyphs drawn | Every edit is read back and rolled back on mismatch; unmapped fonts refused |
 | Deleting removes overlapping content | Collateral damage | Content filter matches glyph origins / exact boxes; roll back if a target isn't found; tests with overlapping fixtures |
 | Content filter uses PyMuPDF internals (`_make_PdfFilterOptions`, `_as_pdf_page`) | Breakage on PyMuPDF upgrades | Isolated in `content_filter.py`; covered by tests |
 | Delete everywhere on large documents | Slow (≈6 s for text on 500 pages) | Busy cursor; add progress feedback if needed |
