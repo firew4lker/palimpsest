@@ -105,6 +105,11 @@ other than in an operation", and later phases depend on text extraction.
 - **Save As:** same, to a new path.
 - Encrypted PDFs: prompt for the password on open; saving keeps the original encryption
   and passwords (`PDF_ENCRYPT_KEEP`). An option to remove encryption may come later.
+- Digitally signed PDFs (`DocumentSession.is_signed`: a signature field with a value):
+  saving rewrites the whole file, so any change invalidates the signature. Opening one
+  shows a notice bar above the page (`ui/notice.py`, with a "Save a Copy…" button for
+  Save As); the first save asks, with Cancel as the default. Incremental saving, which
+  would keep earlier signatures valid, is not supported.
 
 ### Folder layout
 ```
@@ -138,6 +143,7 @@ PDF Editor/                     # the repository folder
 │       ├── preferences.py     # Preferences (QSettings) and its dialog
 │       ├── shortcuts.py       # shortcut overrides, conflicts, shortcuts dialog
 │       ├── errors.py          # log file, error dialog, crash detection
+│       ├── notice.py          # notice bar above the page (signed documents)
 │       └── dialogs/           # watermarks.py (review dialog)
 ├── packaging/                 # .desktop, AppStream metadata, PyInstaller spec,
 │                              # build_appimage.sh
@@ -165,10 +171,19 @@ For each page, a cached list of selectable objects (recomputed after every chang
 - **Text lines** from `page.get_text("rawdict")`: text, per-character boxes (for hit-testing)
   and per-glyph **origins** (for deletion).
 - **Images** from `page.get_image_info(xrefs=True)`: box, xref (0 = inline image), pixel size.
+  MuPDF also lists images drawn by annotations and form fields (e.g. a signature's
+  visible stamp). They are not page content and can't be moved or deleted, so on pages
+  with annotations only the images that a copy of the page without annotations also
+  shows are listed (matched by box and pixel size).
 - **Vector drawings** from `page.get_drawings()`: box, fill/stroke type, colours, width.
 
 Each object has its box in unrotated page coordinates (to find it in the content) and in
 displayed coordinates (for the page view).
+
+Clicking empty page space where something is drawn on top of the page
+(`objects.overlay_at`: a signature stamp, another form field, or an annotation other than
+links and popups) explains what it is and why it can't be selected, in a tooltip and the
+status bar.
 
 Selection:
 - Hover shows a dashed outline. A click selects the best candidate: text first, then the
@@ -540,6 +555,17 @@ the guide. This plan describes the design.
 - New app icon; a user guide (`docs/user-guide.md`) and an updated README.
 - ✅ 381 tests pass; the rebuilt AppImage passes `--self-test`, shows the new icon and
   name, and starts on Wayland with the old settings carried over.
+
+### After Phase 7 — Signed documents and annotations ✔ done
+- Found on a gov.gr declaration: its signature stamp was offered as a selectable image,
+  and moving it failed ("could not be located in the page content").
+- Images drawn by annotations are no longer page objects; signed documents get the
+  notice bar and a warning before the first save; clicks on stamps, fields and
+  annotations say what they are (see "Saving" in §3 and §4.2).
+- ✅ 386 tests pass (a hand-built PDF with a signed signature field whose stamp is an
+  image, next to a content image that still moves). Checked on the real document: no
+  image selected on the stamp, the explanation shown, the notice bar visible. The
+  rebuilt AppImage passes `--self-test`.
 
 ## 6. Testing strategy
 - **Unit tests** on `core/` against generated fixtures, with no GUI.
