@@ -261,3 +261,55 @@ def test_deleted_text_is_gone_from_saved_file(open_copy):
         assert "CONFIDENTIAL" not in doc[0].get_text()
         raw = doc[0].read_contents()
         assert b"CONFIDENTIAL" not in raw
+
+
+def _annotated_and_signed(path, signed=True):
+    """A page with one image in its content and another drawn only by a signature
+    field's appearance (like a signature stamp)."""
+    import pikepdf
+    import zlib
+    with pikepdf.new() as pdf:
+        def image(rgb):
+            data = zlib.compress(bytes(rgb) * 4)
+            return pdf.make_stream(data, Type=pikepdf.Name.XObject,
+                                   Subtype=pikepdf.Name.Image, Width=2, Height=2,
+                                   ColorSpace=pikepdf.Name.DeviceRGB, BitsPerComponent=8,
+                                   Filter=pikepdf.Name.FlateDecode)
+        content_image, stamp_image = image((200, 30, 30)), image((30, 30, 200))
+        appearance = pdf.make_stream(
+            b"q 160 0 0 45 0 0 cm /S Do Q", Type=pikepdf.Name.XObject,
+            Subtype=pikepdf.Name.Form, BBox=[0, 0, 160, 45],
+            Resources=pikepdf.Dictionary(XObject=pikepdf.Dictionary(S=stamp_image)))
+        widget = pdf.make_indirect(pikepdf.Dictionary(
+            Type=pikepdf.Name.Annot, Subtype=pikepdf.Name.Widget, FT=pikepdf.Name.Sig,
+            T=pikepdf.String("Signature1"), Rect=[15, 750, 175, 795], F=4,
+            AP=pikepdf.Dictionary(N=appearance)))
+        if signed:
+            widget.V = pdf.make_indirect(pikepdf.Dictionary(
+                Type=pikepdf.Name.Sig, Filter=pikepdf.Name("/Adobe.PPKLite"),
+                Contents=pikepdf.String(b"\0" * 16), ByteRange=[0, 0, 0, 0]))
+        page = pikepdf.Dictionary(
+            Type=pikepdf.Name.Page, MediaBox=[0, 0, 595, 842], Annots=[widget],
+            Resources=pikepdf.Dictionary(XObject=pikepdf.Dictionary(I=content_image)),
+            Contents=pdf.make_stream(b"q 100 0 0 80 300 600 cm /I Do Q"))
+        pdf.pages.append(pikepdf.Page(page))
+        widget.P = pdf.pages[0].obj
+        pdf.Root.AcroForm = pikepdf.Dictionary(Fields=[widget], SigFlags=3)
+        pdf.save(path)
+    return path
+
+
+def test_images_drawn_by_annotations_are_not_page_objects(tmp_path):
+    from palimpsest.core import placement
+    s = DocumentSession.open(_annotated_and_signed(tmp_path / "signed.pdf"))
+    assert len(s.doc[0].get_image_info()) == 2          # MuPDF lists both
+    images = O.image_objects(s, 0)
+    assert len(images) == 1 and images[0].bbox[0] == pytest.approx(300)
+    placement.move_objects(s, images, 10, 0)            # the content image still moves
+    assert O.image_objects(s, 0)[0].bbox[0] == pytest.approx(310)
+
+
+def test_signed_documents_are_recognised(tmp_path):
+    assert DocumentSession.open(_annotated_and_signed(tmp_path / "a.pdf")).is_signed
+    unsigned = _annotated_and_signed(tmp_path / "b.pdf", signed=False)
+    assert not DocumentSession.open(unsigned).is_signed

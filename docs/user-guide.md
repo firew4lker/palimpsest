@@ -318,6 +318,11 @@ For anything the scan misses, select it on the page and use **Delete on All Page
 - An open text or paragraph edit is applied before saving, undoing or closing.
 - **Encrypted PDFs** ask for their password when opened. Saving keeps the original
   encryption and passwords.
+- **Digitally signed PDFs** (for example declarations signed through gov.gr) can be
+  opened and edited, but saving any change makes the signature invalid: the document no
+  longer verifies as signed. Palimpsest warns before the first save; use Save As to keep
+  the signed original. A signature's visible stamp is part of the signature, not of the
+  page, so it can't be selected, moved or deleted.
 
 ## Preferences
 

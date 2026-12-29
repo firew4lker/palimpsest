@@ -147,6 +147,18 @@ class DocumentSession:
 
     # ---------------------------------------------------------------- rendering
 
+    @property
+    def is_signed(self) -> bool:
+        """Whether the document has a signed digital signature field. Saving any change
+        (we always rewrite the whole file) makes such a signature invalid."""
+        if self._doc.is_form_pdf <= 0 or self._doc.get_sigflags() <= 0:
+            return False
+        for page in self._doc:
+            for widget in page.widgets(types=[pymupdf.PDF_WIDGET_TYPE_SIGNATURE]):
+                if self._doc.xref_get_key(widget.xref, "V")[0] != "null":
+                    return True
+        return False
+
     def render_page(self, index: int, scale: float) -> RenderedPage:
         """Render a page at ``scale`` pixels per point, annotations included."""
         page = self._doc[index]

@@ -370,3 +370,19 @@ def test_settings_from_the_old_app_name_are_carried_over(tmp_path, qapp):
     old.setValue("edit/fit", "condense")
     assert migrate_settings(new, old) == 0          # only once
     assert new.value("edit/fit") == "shrink"
+
+
+def test_saving_a_signed_document_asks_first(window, tmp_path):
+    from test_objects import _annotated_and_signed
+    path = _annotated_and_signed(tmp_path / "signed.pdf")
+    asked = []
+    window._ask_save_signed = lambda name, overwriting: asked.append(overwriting) or False
+    assert window.open_file(path)
+    assert "digitally signed" in window.statusBar().currentMessage()
+    from palimpsest.core import pages
+    pages.rotate_pages(window.session, [0], 90)
+    assert not window.save()                       # cancelled: nothing written
+    assert asked == [True]
+    window._ask_save_signed = lambda name, overwriting: asked.append(overwriting) or True
+    assert window.save() and window.save()         # asked once per opened document
+    assert asked == [True, True]

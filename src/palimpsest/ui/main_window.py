@@ -157,6 +157,7 @@ class MainWindow(QMainWindow):
         self.paste_action = self._local_action(
             self.page_view, "&Paste", lambda: self.paste(), SK.Paste, "edit-paste")
         self._clipboard_fragment: placement.Fragment | None = None
+        self._signed_save_confirmed = False   # asked once per opened signed document
         self.fit_actions: dict[text_edit.Fit, QAction] = {}
         group = QActionGroup(self)
         labels = {text_edit.Fit.KEEP: "&Keep Length (May Run Over)",
@@ -453,6 +454,11 @@ class MainWindow(QMainWindow):
         self._apply_open_zoom()
         self._add_recent(path)
         self._update_ui()
+        self._signed_save_confirmed = False
+        if opened.is_signed:
+            self.statusBar().showMessage(
+                "This document is digitally signed: saving changes makes the signature "
+                "invalid.", 10000)
         return True
 
     def _open_with_password(self, path: Path, opener: Callable[[str | None], object]):
@@ -526,6 +532,10 @@ class MainWindow(QMainWindow):
 
     def _save_to(self, path: Path | None) -> bool:
         self.commit_text_edit()
+        if self._session.is_signed and not self._signed_save_confirmed:
+            if not self._ask_save_signed(self._session.path.name, path is None):
+                return False
+            self._signed_save_confirmed = True
         try:
             self._session.save(path, backup=self.prefs.save_backup,
                                compact=self.prefs.save_compact)
@@ -1145,6 +1155,17 @@ class MainWindow(QMainWindow):
         if path and not path.lower().endswith(".pdf"):
             path += ".pdf"
         return path or None
+
+    def _ask_save_signed(self, name: str, overwriting: bool) -> bool:
+        text = (f"“{name}” is digitally signed. Saving changes makes its signature "
+                "invalid: the document will no longer verify as signed.")
+        if overwriting:
+            text += "\n\nTo keep the signed original, cancel and use File ▸ Save As."
+        box = QMessageBox(QMessageBox.Icon.Warning, "Signed document", text,
+                          QMessageBox.StandardButton.Save
+                          | QMessageBox.StandardButton.Cancel, self)
+        box.setDefaultButton(QMessageBox.StandardButton.Cancel)
+        return box.exec() == QMessageBox.StandardButton.Save
 
     def _ask_save_changes(self, name: str) -> str:
         """Return "save", "discard" or "cancel"."""

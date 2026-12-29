@@ -13,6 +13,8 @@ glyphs/image/path are removed, even where other content overlaps it.
 
 from __future__ import annotations
 
+from collections import Counter
+
 import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -167,12 +169,36 @@ def _list_images(session: DocumentSession, index: int) -> list[PageObject]:
     return list_images_on_page(session.doc[index], index)
 
 
+def _image_key(info: dict) -> tuple:
+    return tuple(round(v, 1) for v in info["bbox"]) + (info["width"], info["height"])
+
+
+def _content_image_keys(page: pymupdf.Page) -> Counter | None:
+    """Images drawn by the page's own content (not by annotations, form fields or
+    signature stamps, which MuPDF lists too); None if the page has no annotations."""
+    if page.first_annot is None and page.first_widget is None:
+        return None
+    work = pymupdf.open()
+    try:
+        work.insert_pdf(page.parent, from_page=page.number, to_page=page.number,
+                        annots=False, widgets=False, links=False)
+        return Counter(_image_key(info) for info in work[0].get_image_info())
+    finally:
+        work.close()
+
+
 def list_images_on_page(page: pymupdf.Page, index: int) -> list[PageObject]:
     objects: list[PageObject] = []
+    content = _content_image_keys(page)
     for info in page.get_image_info(xrefs=True):
         rect = pymupdf.Rect(info["bbox"])
         if rect.is_empty:
             continue
+        if content is not None:
+            key = _image_key(info)
+            if content[key] <= 0:
+                continue        # drawn by an annotation, not part of the page content
+            content[key] -= 1
         display = _display(rect, page)
         objects.append(PageObject(
             kind=Kind.IMAGE, page=index, index=len(objects), bbox=tuple(rect),
