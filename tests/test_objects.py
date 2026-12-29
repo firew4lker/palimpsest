@@ -1,6 +1,5 @@
 """core.objects / core.content_filter: listing, hit-testing, precise deletion."""
 
-import os
 import subprocess
 
 import pymupdf

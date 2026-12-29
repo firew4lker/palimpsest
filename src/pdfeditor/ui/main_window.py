@@ -5,15 +5,15 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QMimeData, QSettings, Qt
-from PySide6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent, QIcon, QKeySequence
+from PySide6.QtCore import QMimeData, QSettings, Qt, QTimer
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QDragEnterEvent, QDropEvent, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFileDialog, QInputDialog, QLabel, QLineEdit,
     QMainWindow, QMessageBox, QProgressDialog, QSpinBox, QSplitter, QStackedWidget,
 )
 
-from pdfeditor.core import objects, pages, watermarks
-from pdfeditor.core.objects import Kind, ObjectError
+from pdfeditor.core import objects, pages, text_edit, watermarks
+from pdfeditor.core.objects import Kind, ObjectError, PageObject
 from pdfeditor.core.pages import PageError
 from pdfeditor.core.session import DocumentError, DocumentSession, PasswordRequired, SaveError
 from pdfeditor.ui.page_view import FitMode, PageView
@@ -120,6 +120,27 @@ class MainWindow(QMainWindow):
             SK.SelectAll, "edit-select-all")
         self.deselect_action = self._local_action(
             self.page_view, "Dese&lect", self.page_view.clear_selection, None)
+        self.edit_text_action = self._local_action(
+            self.page_view, "&Edit Text", lambda: self.edit_text(), "F2", "edit-rename")
+        self.fit_actions: dict[text_edit.Fit, QAction] = {}
+        group = QActionGroup(self)
+        labels = {text_edit.Fit.KEEP: "&Keep Length (May Run Over)",
+                  text_edit.Fit.SHRINK: "&Shrink Font to Fit",
+                  text_edit.Fit.CONDENSE: "&Condense to Fit"}
+        saved = self._settings.value("edit/fit", text_edit.Fit.KEEP.value)
+        for fit, label in labels.items():
+            action = QAction(label, self, checkable=True)
+            action.setChecked(fit.value == saved)
+            action.triggered.connect(lambda _c=False, f=fit: self._set_fit(f))
+            group.addAction(action)
+            self.fit_actions[fit] = action
+        if not any(a.isChecked() for a in self.fit_actions.values()):
+            self.fit_actions[text_edit.Fit.KEEP].setChecked(True)
+        self._editing: tuple[PageObject, text_edit.Line] | None = None
+        self._plan_timer = QTimer(self)
+        self._plan_timer.setSingleShot(True)
+        self._plan_timer.setInterval(150)
+        self._plan_timer.timeout.connect(self._update_edit_plan)
 
         # Pages (Delete key only while the thumbnails have focus)
         self.delete_pages_action = self._local_action(
@@ -208,6 +229,11 @@ class MainWindow(QMainWindow):
         edit_menu.addAction(self.undo_action)
         edit_menu.addAction(self.redo_action)
         edit_menu.addSeparator()
+        edit_menu.addAction(self.edit_text_action)
+        fit_menu = edit_menu.addMenu("When Edited Text Is &Longer")
+        for action in self.fit_actions.values():
+            fit_menu.addAction(action)
+        edit_menu.addSeparator()
         edit_menu.addAction(self.delete_selection_action)
         edit_menu.addAction(self.delete_everywhere_action)
         edit_menu.addSeparator()
@@ -247,6 +273,7 @@ class MainWindow(QMainWindow):
             self.thumbnails.addAction(action)
         # Right-click menu on the page.
         self.page_view.set_context_actions([
+            self.edit_text_action, None,
             self.delete_selection_action, self.delete_everywhere_action, None,
             self.select_all_action])
 
@@ -297,6 +324,7 @@ class MainWindow(QMainWindow):
         self.page_view.currentPageChanged.connect(self._on_current_page_changed)
         self.page_view.zoomChanged.connect(lambda _z: self._update_zoom_box())
         self.page_view.selectionChanged.connect(self._on_selection_changed)
+        self.page_view.textEditRequested.connect(self.edit_text)
         self.thumbnails.pageActivated.connect(self.page_view.go_to_page)
         model = self.thumbnails.thumbnail_model
         model.movePagesRequested.connect(self.move_pages_to)
@@ -358,6 +386,7 @@ class MainWindow(QMainWindow):
         """Close the document, asking about unsaved changes. False if cancelled."""
         if self._session is None:
             return True
+        self.commit_text_edit()
         if not self.maybe_save():
             return False
         self._discard_document()
@@ -404,6 +433,7 @@ class MainWindow(QMainWindow):
         return self._save_to(Path(path))
 
     def _save_to(self, path: Path | None) -> bool:
+        self.commit_text_edit()
         try:
             self._session.save(path)
         except SaveError as exc:
@@ -420,6 +450,7 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------------- editing
 
     def undo(self) -> None:
+        self.commit_text_edit()
         if self._session and self._session.can_undo:
             label = self._session.undo_label
             self._session.undo()
@@ -427,11 +458,115 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Undid: {label}", 3000)
 
     def redo(self) -> None:
+        self.commit_text_edit()
         if self._session and self._session.can_redo:
             label = self._session.redo_label
             self._session.redo()
             self._after_edit(None)
             self.statusBar().showMessage(f"Redid: {label}", 3000)
+
+    # ----------------------------------------------------------- text editing
+
+    @property
+    def fit_mode(self) -> text_edit.Fit:
+        return next(f for f, a in self.fit_actions.items() if a.isChecked())
+
+    def _set_fit(self, fit: text_edit.Fit) -> None:
+        self._settings.setValue("edit/fit", fit.value)
+        self.fit_actions[fit].setChecked(True)
+        if self._editing is not None:
+            self._update_edit_plan()
+
+    @property
+    def is_editing_text(self) -> bool:
+        return self._editing is not None
+
+    def edit_text(self, obj: PageObject | None = None, point=None) -> bool:
+        """Open the inline editor on a text line (default: the selected one)."""
+        if self._session is None:
+            return False
+        self.commit_text_edit()
+        if obj is None:
+            selection = self.page_view.selection
+            if len(selection) != 1 or selection[0].kind is not Kind.TEXT:
+                return False
+            obj = selection[0]
+        problem = text_edit.check_editable(self._session, obj)
+        if problem:
+            self._show_info("This text can't be edited", problem)
+            return False
+        line = text_edit.read_line(self._session, obj)
+        cursor = text_edit.cursor_index(line, point) if point is not None else None
+        overlay = self.page_view.start_text_edit(obj, line, cursor)
+        overlay.committed.connect(lambda _text: QTimer.singleShot(0, self.commit_text_edit))
+        overlay.cancelled.connect(lambda: QTimer.singleShot(0, self.cancel_text_edit))
+        overlay.textChanged.connect(lambda _text: self._plan_timer.start())
+        self._editing = (obj, line)
+        self._update_edit_plan()
+        self._update_ui()
+        self.statusBar().showMessage("Editing text — Enter to apply, Esc to cancel")
+        return True
+
+    def _update_edit_plan(self) -> None:
+        overlay = self.page_view.text_overlay
+        if self._editing is None or overlay is None:
+            return
+        obj, _line = self._editing
+        try:
+            overlay.show_plan(text_edit.plan_edit(self._session, obj, overlay.text,
+                                                  self.fit_mode))
+        except text_edit.TextEditError as exc:
+            overlay.show_plan(None, str(exc))
+
+    def cancel_text_edit(self) -> None:
+        if self._editing is None:
+            return
+        self._editing = None
+        self._plan_timer.stop()
+        self.page_view.finish_text_edit()
+        self.statusBar().clearMessage()
+        self._update_ui()
+
+    def commit_text_edit(self) -> bool:
+        """Apply the open editor's text (if any). False if the edit failed."""
+        if self._editing is None:
+            return True
+        obj, line = self._editing
+        overlay = self.page_view.text_overlay
+        text = overlay.text if overlay is not None else line.text
+        self._editing = None
+        self._plan_timer.stop()
+        self.page_view.finish_text_edit()
+        self.statusBar().clearMessage()
+        if text.strip() == line.text:
+            self._update_ui()
+            return True
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            plan = text_edit.replace_text(self._session, obj, text, self.fit_mode)
+        except text_edit.TextEditError as exc:
+            QApplication.restoreOverrideCursor()
+            self._show_error("Could not edit text", str(exc))
+            self._update_ui()
+            return False
+        QApplication.restoreOverrideCursor()
+        self._after_edit(None)
+        edited = self._line_at(obj.page, line)
+        if edited is not None:
+            self.page_view.set_selection([edited])
+        message = "Text edited"
+        if plan.substitutes:
+            message += " — font substituted: " + ", ".join(plan.substitutes)
+        self.statusBar().showMessage(message, 6000)
+        return True
+
+    def _line_at(self, index: int, line: text_edit.Line) -> PageObject | None:
+        """The text object that now starts where ``line`` started."""
+        for obj in objects.text_objects(self._session, index):
+            if obj.origins and abs(obj.origins[0][0] - line.origin.x) < 1 \
+                    and abs(obj.origins[0][1] - line.origin.y) < 1:
+                return obj
+        return None
 
     def delete_selection(self) -> None:
         selection = self.page_view.selection
@@ -532,8 +667,11 @@ class MainWindow(QMainWindow):
 
     def _on_selection_changed(self) -> None:
         selection = self.page_view.selection
+        editing = self._editing is not None
         for action in self.selection_actions:
-            action.setEnabled(bool(selection))
+            action.setEnabled(bool(selection) and not editing)
+        self.edit_text_action.setEnabled(not editing and len(selection) == 1
+                                         and selection[0].kind is Kind.TEXT)
         if not selection:
             self.statusBar().clearMessage()
             return
@@ -747,6 +885,14 @@ class MainWindow(QMainWindow):
         self.delete_pages_action.setEnabled(has_doc and session.page_count > 1)
         for action in self.selection_actions:
             action.setEnabled(has_doc and bool(self.page_view.selection))
+        selection = self.page_view.selection if has_doc else []
+        self.edit_text_action.setEnabled(len(selection) == 1
+                                         and selection[0].kind is Kind.TEXT)
+        if self._editing is not None:
+            # Keys belong to the editor: Del, Ctrl+A, Ctrl+Z work on the text.
+            for action in (*self.selection_actions, self.select_all_action,
+                           self.undo_action, self.redo_action, self.edit_text_action):
+                action.setEnabled(False)
 
         count = self.page_view.page_count
         self.page_box.blockSignals(True)

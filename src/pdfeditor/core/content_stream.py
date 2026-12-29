@@ -158,3 +158,159 @@ def only_invokes(doc: pymupdf.Document, form_xref: int, targets: set[int],
                 return False
             invoked = True
     return invoked
+
+
+# ------------------------------------------------------------ text placement
+
+SHOW_OPS = {"Tj", "TJ", "'", '"'}
+MAX_FORM_DEPTH = 8
+
+
+def _code_length(doc: pymupdf.Document, font_xref: int | None) -> int | None:
+    """Bytes per character code of a font: 1 (simple), 2 (Identity-H), None (other)."""
+    if font_xref is None:
+        return None
+    if doc.xref_get_key(font_xref, "Subtype")[1] != "/Type0":
+        return 1
+    return 2 if doc.xref_get_key(font_xref, "Encoding")[1] in ("/Identity-H", "/Identity-V") \
+        else None
+
+
+def _shown_glyphs(item, code_length: int) -> int:
+    count = 0
+    for operand in item.operands:
+        values = operand if isinstance(operand, pikepdf.Array) else [operand]
+        for value in values:
+            if isinstance(value, pikepdf.String):
+                count += len(bytes(value)) // code_length
+    return count
+
+
+def _form_glyphs(doc: pymupdf.Document, xref: int, depth: int) -> int | None:
+    """Glyphs drawn by a form XObject (None if they can't be counted)."""
+    if depth > MAX_FORM_DEPTH:
+        return None
+    count = 0
+    code_length: int | None = 1
+    for item in form_ops(doc, xref):
+        op = operator(item)
+        if op == "Tf":
+            font = resource_xref(doc, xref, "Font", str(item.operands[0])[1:], is_page=False)
+            code_length = _code_length(doc, font)
+        elif op in SHOW_OPS:
+            if code_length is None:
+                return None
+            count += _shown_glyphs(item, code_length)
+        elif op == "Do":
+            child = resource_xref(doc, xref, "XObject", str(item.operands[0])[1:],
+                                  is_page=False)
+            if child and doc.xref_get_key(child, "Subtype")[1] == "/Form":
+                inner = _form_glyphs(doc, child, depth + 1)
+                if inner is None:
+                    return None
+                count += inner
+    return count
+
+
+# Operators that may sit between a text-showing operator and the next positioning
+# operator without depending on the text position.
+_POSITION_FREE = {"Tf", "Tc", "Tw", "Tz", "TL", "Ts", "Tr", "rg", "RG", "g", "G", "k", "K",
+                  "cs", "CS", "sc", "scn", "SC", "SCN", "gs", "w", "J", "j", "M", "d", "ri",
+                  "i"}
+_REPOSITION = {"Td", "TD", "Tm", "T*", "'", '"', "ET"}
+
+
+@dataclass
+class InsertionPoint:
+    index: int                  # insert before ops[index]
+    ctm: pymupdf.Matrix         # CTM there
+    reopen: pymupdf.Matrix | None = None  # inside a text object: its line matrix
+
+
+def text_insertion_point(doc: pymupdf.Document, page: pymupdf.Page, ops: list,
+                         glyphs_before: int) -> InsertionPoint | None:
+    """Where to insert new text so it follows the first ``glyphs_before`` glyphs.
+
+    Right after the operator that draws glyph number ``glyphs_before``: inside its
+    text object when the next text operator repositions anyway (then ``reopen``
+    holds the line matrix to restore), else after the text object (or form). Before
+    the first text object when ``glyphs_before`` is 0. None when glyphs can't be
+    counted (unusual font encodings).
+    """
+    ctm = pymupdf.Matrix(pymupdf.Identity)
+    stack: list[pymupdf.Matrix] = []
+    count = 0
+    code_length: int | None = 1
+    block_start: InsertionPoint | None = None
+    after_block = False
+    tlm = pymupdf.Matrix(pymupdf.Identity)
+    leading = 0.0
+    clipping = False
+    for i, item in enumerate(ops):
+        op = operator(item)
+        if op == "q":
+            stack.append(ctm)
+        elif op == "Q":
+            ctm = stack.pop() if stack else ctm
+        elif op == "cm" and len(item.operands) == 6:
+            ctm = pymupdf.Matrix(*(float(v) for v in item.operands)) * ctm
+        elif op == "BT":
+            block_start = InsertionPoint(i, ctm)
+            tlm = pymupdf.Matrix(pymupdf.Identity)
+        elif op == "ET":
+            if after_block:
+                return InsertionPoint(i + 1, ctm)
+            block_start = None
+        elif op == "Tf":
+            font = resource_xref(doc, page.xref, "Font", str(item.operands[0])[1:],
+                                 is_page=True)
+            code_length = _code_length(doc, font)
+        elif op == "Tr" and item.operands:
+            clipping = int(item.operands[0]) >= 4
+        elif op == "TL" and item.operands:
+            leading = float(item.operands[0])
+        elif op in ("Td", "TD") and len(item.operands) == 2:
+            tx, ty = (float(v) for v in item.operands)
+            if op == "TD":
+                leading = -ty
+            tlm = pymupdf.Matrix(1, 0, 0, 1, tx, ty) * tlm
+        elif op == "Tm" and len(item.operands) == 6:
+            tlm = pymupdf.Matrix(*(float(v) for v in item.operands))
+        elif op in ("T*", "'", '"'):
+            tlm = pymupdf.Matrix(1, 0, 0, 1, 0, -leading) * tlm
+        if op in SHOW_OPS:
+            if code_length is None:
+                return None
+            shown = _shown_glyphs(item, code_length)
+            if shown and glyphs_before == 0:
+                return block_start if block_start else InsertionPoint(i, ctm)
+            count += shown
+            if count >= glyphs_before and not after_block:
+                after_block = True
+                if block_start is not None and not clipping and \
+                        _repositions_next(ops, i + 1):
+                    return InsertionPoint(i + 1, ctm, reopen=pymupdf.Matrix(tlm))
+        elif op == "Do":
+            child = resource_xref(doc, page.xref, "XObject", str(item.operands[0])[1:],
+                                  is_page=True)
+            if child and doc.xref_get_key(child, "Subtype")[1] == "/Form":
+                inner = _form_glyphs(doc, child, 0)
+                if inner is None:
+                    return None
+                if inner and glyphs_before == 0:
+                    return InsertionPoint(i, ctm)
+                count += inner
+                if count >= glyphs_before:
+                    return InsertionPoint(i + 1, ctm)
+    return InsertionPoint(len(ops), ctm)
+
+
+def _repositions_next(ops: list, start: int) -> bool:
+    """Does the next text-position-dependent operator set the position anew?"""
+    for item in ops[start:]:
+        op = operator(item)
+        if op in _REPOSITION:
+            return True
+        if op not in _POSITION_FREE:
+            return False
+    return False

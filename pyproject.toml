@@ -12,6 +12,7 @@ license = "AGPL-3.0-or-later"
 dependencies = [
     "pymupdf>=1.26",
     "pikepdf>=9",
+    "fonttools>=4.40",
     "PySide6>=6.6",
 ]
 

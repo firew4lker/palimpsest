@@ -259,6 +259,132 @@ def many_pages(path: Path) -> None:
     _text_doc(MANY_PAGES_COUNT).save(path, garbage=3, deflate=True)
 
 
+# Lines of the text_layout fixture, top to bottom (see text_layout()).
+LAYOUT_LINES = [
+    "Spaced and condensed text here",       # Tc 1.5, Tz 80
+    "Wordspaced kerned line",               # Tw 4 and TJ kerning
+    "Matrix sized text",                    # 1 Tf, size 16 in Tm, inside a cm
+    "Total due: 1,200 EUR by Friday.",      # regular + bold span
+    "Hidden under a box",                   # covered by an opaque rectangle
+    "Red half transparent words",           # colour + 50% opacity
+    "Diagonal line of text",                # rotated 45 degrees
+]
+LAYOUT_COVER = (60, 405, 330, 432)          # the opaque box, PyMuPDF coordinates
+
+
+def _raw_page_pdf(path: Path, content: bytes, fonts: dict, extgstates: dict | None = None,
+                  extra=None) -> None:
+    """One A4 page with raw ``content`` and the given resources."""
+    with pikepdf.new() as pdf:
+        font_dict = pikepdf.Dictionary()
+        for name, spec in fonts.items():
+            font_dict[pikepdf.Name("/" + name)] = pdf.make_indirect(spec(pdf))
+        resources = pikepdf.Dictionary(Font=font_dict)
+        if extgstates:
+            resources.ExtGState = pikepdf.Dictionary(
+                {"/" + k: pdf.make_indirect(v) for k, v in extgstates.items()})
+        page = pikepdf.Dictionary(Type=pikepdf.Name.Page, MediaBox=[0, 0, 595, 842],
+                                  Resources=resources,
+                                  Contents=pdf.make_stream(content))
+        pdf.pages.append(pikepdf.Page(page))
+        if extra:
+            extra(pdf)
+        pdf.save(path)
+
+
+def _std_font(base: str):
+    return lambda pdf: pikepdf.Dictionary(Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1,
+                                          BaseFont=pikepdf.Name("/" + base),
+                                          Encoding=pikepdf.Name.WinAnsiEncoding)
+
+
+def text_layout(path: Path) -> None:
+    """Text drawn in ways an edit must reproduce: spacing, scaling, matrices, mixed
+    styles, stacking under a shape, colour/opacity and rotation (LAYOUT_LINES)."""
+    content = b"""
+BT /TR 12 Tf 1.5 Tc 80 Tz 72 770 Td (Spaced and condensed text here) Tj 0 Tc 100 Tz ET
+BT /TR 14 Tf 4 Tw 72 740 Td [(Word) -120 (spaced) 50 ( kerned line)] TJ 0 Tw ET
+q 1 0 0 1 50 0 cm BT /TR 1 Tf 16 0 0 16 22 705 Tm (Matrix sized text) Tj ET Q
+BT /FH 12 Tf 72 670 Td (Total due: ) Tj /FB 12 Tf (1,200 EUR) Tj /FH 12 Tf ( by Friday.) Tj ET
+BT /FH 12 Tf 72 420 Td (Hidden under a box) Tj ET
+0.2 0.4 0.8 rg 60 410 270 27 re f
+q /GA gs 0.8 0.1 0.1 rg BT /FH 16 Tf 72 380 Td (Red half transparent words) Tj ET Q
+0 g BT /TR 18 Tf 0.7071 0.7071 -0.7071 0.7071 150 150 Tm (Diagonal line of text) Tj ET
+"""
+    _raw_page_pdf(path, content,
+                  {"TR": _std_font("Times-Roman"), "FH": _std_font("Helvetica"),
+                   "FB": _std_font("Helvetica-Bold")},
+                  {"GA": pikepdf.Dictionary(Type=pikepdf.Name.ExtGState, ca=0.5)})
+
+
+def text_type3(path: Path) -> None:
+    """A line in a Type3 font (glyphs drawn as boxes, with a ToUnicode map) above
+    a normal line. Type3 text can't be edited."""
+    def type3(pdf):
+        box = pdf.make_stream(b"600 0 0 0 500 700 d1 0 0 500 700 re f")
+        tounicode = pdf.make_stream(
+            b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n"
+            b"1 begincodespacerange <00> <FF> endcodespacerange\n"
+            b"1 beginbfrange <61> <7A> <0061> endbfrange\n"
+            b"endcmap CMapName currentdict /CMap defineresource pop end end")
+        return pikepdf.Dictionary(
+            Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type3,
+            FontBBox=[0, 0, 500, 700], FontMatrix=[0.001, 0, 0, 0.001, 0, 0],
+            CharProcs=pikepdf.Dictionary(box=box),
+            Encoding=pikepdf.Dictionary(Type=pikepdf.Name.Encoding,
+                                        Differences=[97] + [pikepdf.Name.box] * 26),
+            FirstChar=97, LastChar=122, Widths=[600] * 26, ToUnicode=tounicode,
+            Resources=pikepdf.Dictionary())
+    content = (b"BT /T3 14 Tf 72 770 Td (boxes drawn) Tj ET\n"
+               b"BT /FH 12 Tf 72 740 Td (A normal line.) Tj ET")
+    _raw_page_pdf(path, content, {"T3": type3, "FH": _std_font("Helvetica")})
+
+
+def text_no_unicode(path: Path) -> None:
+    """A line whose glyph names give no Unicode (and no ToUnicode map), above a
+    normal line. Its characters are unknown, so it can't be edited."""
+    def unknown(pdf):
+        return pikepdf.Dictionary(
+            Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1,
+            BaseFont=pikepdf.Name("/CustomGlyphs"),
+            Encoding=pikepdf.Dictionary(
+                Type=pikepdf.Name.Encoding,
+                Differences=[65] + [pikepdf.Name(f"/zz{i}x") for i in range(26)]))
+    content = (b"BT /FX 14 Tf 72 770 Td (ABCDEF) Tj ET\n"
+               b"BT /FH 12 Tf 72 740 Td (A normal line.) Tj ET")
+    _raw_page_pdf(path, content, {"FX": unknown, "FH": _std_font("Helvetica")})
+
+
+def text_shared_block(path: Path) -> None:
+    """Two lines in one text object (as cairo writes them): an edit of the first line
+    must go between them, not after both, to keep the reading order."""
+    content = (b"BT /FH 12 Tf 72 770 Td (First line in a block) Tj "
+               b"0 -20 Td (Second line in a block) Tj ET")
+    _raw_page_pdf(path, content, {"FH": _std_font("Helvetica")})
+
+
+CUSTOM_ENCODING_TEXT = "a bad cab"
+
+
+def text_custom_encoding(path: Path) -> None:
+    """Times-Roman with a Differences encoding covering only the glyphs it uses and
+    zero widths for every other code (as groff writes fonts)."""
+    def custom(pdf):
+        used = {32: "space", 97: "a", 98: "b", 99: "c", 100: "d"}
+        widths = [{32: 250, 97: 444, 98: 500, 99: 444, 100: 500}.get(c, 0)
+                  for c in range(32, 101)]
+        differences = []
+        for code, gname in used.items():
+            differences += [code, pikepdf.Name("/" + gname)]
+        return pikepdf.Dictionary(
+            Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1,
+            BaseFont=pikepdf.Name("/Times-Roman"), FirstChar=32, LastChar=100,
+            Widths=widths,
+            Encoding=pikepdf.Dictionary(Type=pikepdf.Name.Encoding, Differences=differences))
+    content = f"BT /FC 14 Tf 72 770 Td ({CUSTOM_ENCODING_TEXT}) Tj ET".encode()
+    _raw_page_pdf(path, content, {"FC": custom})
+
+
 FIXTURES = {
     "plain_text": plain_text,
     "subset_font": subset_font,
@@ -274,6 +400,11 @@ FIXTURES = {
     "encrypted": encrypted,
     "ten_pages": ten_pages,
     "many_pages": many_pages,
+    "text_layout": text_layout,
+    "text_type3": text_type3,
+    "text_no_unicode": text_no_unicode,
+    "text_shared_block": text_shared_block,
+    "text_custom_encoding": text_custom_encoding,
 }
 
 

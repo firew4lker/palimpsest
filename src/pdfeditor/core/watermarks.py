@@ -38,7 +38,7 @@ import pymupdf
 
 from pdfeditor.core import content_stream as cs
 from pdfeditor.core import objects
-from pdfeditor.core.objects import Box, Kind, PageObject
+from pdfeditor.core.objects import Box, PageObject
 from pdfeditor.core.session import DocumentSession, RenderedPage
 
 REPEAT_SHARE = 0.5          # "on many pages": at least this share of pages...

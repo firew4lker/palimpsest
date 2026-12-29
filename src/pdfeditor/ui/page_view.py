@@ -10,6 +10,10 @@ Object selection: hovering outlines the object under the cursor; clicking
 selects it (clicking the same spot again cycles through overlapping objects);
 Ctrl/Shift+click adds or removes; dragging on empty page space draws a
 rubber band that selects everything inside it.
+
+Text editing: double-clicking text asks (``textEditRequested``) for an inline
+editor, which the main window opens with ``start_text_edit``. While it is open,
+mouse and key events over it go to the editor; a click elsewhere commits it.
 """
 
 from __future__ import annotations
@@ -25,10 +29,14 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QGraphicsItem, QGraphicsRectItem, QGraphicsScene, QGraphicsView, QMenu
 
+import pymupdf
+
 from pdfeditor.core import objects
-from pdfeditor.core.objects import PageObject
+from pdfeditor.core.objects import Kind, PageObject
 from pdfeditor.core.session import DocumentSession
+from pdfeditor.core.text_edit import Line
 from pdfeditor.ui.imaging import render_pixmap
+from pdfeditor.ui.text_overlay import TextOverlay
 
 PAGE_GAP = 12.0                 # points between and around pages
 BASE_SCALE = 96 / 72            # screen pixels per point at 100% zoom
@@ -99,6 +107,7 @@ class PageView(QGraphicsView):
     currentPageChanged = Signal(int)
     zoomChanged = Signal(float)
     selectionChanged = Signal()
+    textEditRequested = Signal(object, object)  # PageObject, unrotated pymupdf.Point
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -143,6 +152,7 @@ class PageView(QGraphicsView):
         self._rubber: QGraphicsRectItem | None = None
         self._last_click: tuple[int, QPoint, int] | None = None  # page, pos, candidate index
         self._context_actions: list[QAction | None] = []
+        self._text_overlay: TextOverlay | None = None
 
     # ---------------------------------------------------------------- document
 
@@ -159,6 +169,7 @@ class PageView(QGraphicsView):
         bar = self.verticalScrollBar()
         scroll = (bar.value(), self.horizontalScrollBar().value())
         # Overlays are deleted with the scene; selected objects are stale anyway.
+        self._text_overlay = None
         self._selection_items.clear()
         self._hover_item = None
         self._hover_obj = None
@@ -310,6 +321,9 @@ class PageView(QGraphicsView):
         super().wheelEvent(event)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
+        if self._text_overlay is not None:
+            super().keyPressEvent(event)  # to the editor
+            return
         key = event.key()
         if key == Qt.Key.Key_Escape and self._selection:
             self.clear_selection()
@@ -413,7 +427,60 @@ class PageView(QGraphicsView):
             self._hover_item = _overlay(_qrect(obj.display_bbox), self._items[obj.page],
                                         hover=True)
 
+    # ------------------------------------------------------------ text editing
+
+    @property
+    def text_overlay(self) -> TextOverlay | None:
+        return self._text_overlay
+
+    def start_text_edit(self, obj: PageObject, line: Line,
+                        cursor: int | None = None) -> TextOverlay:
+        self.finish_text_edit()
+        self._set_hover(None)
+        page = self._session.doc[obj.page]
+        overlay = TextOverlay(line, page, self._items[obj.page], cursor)
+        self._text_overlay = overlay
+        for item in self._selection_items:
+            item.setVisible(False)  # the editor shows what is being edited
+        self.ensureVisible(overlay.mapRectToScene(overlay.childrenBoundingRect()), 40, 40)
+        overlay.focus()
+        return overlay
+
+    def finish_text_edit(self) -> None:
+        """Remove the editor (the caller has taken its text)."""
+        overlay = self._text_overlay
+        self._text_overlay = None
+        if overlay is not None:
+            overlay._done = True
+            if overlay.scene() is not None:
+                self.scene().removeItem(overlay)
+            overlay.deleteLater()
+            for item in self._selection_items:
+                item.setVisible(True)
+            self.setFocus()
+
+    def _over_editor(self, pos: QPoint) -> bool:
+        if self._text_overlay is None:
+            return False
+        item = self.itemAt(pos)
+        while item is not None:
+            if item is self._text_overlay:
+                return True
+            item = item.parentItem()
+        return False
+
+    def unrotated_point(self, index: int, local: QPointF) -> pymupdf.Point:
+        page = self._session.doc[index]
+        return pymupdf.Point(local.x(), local.y()) * page.derotation_matrix
+
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        if self._text_overlay is not None:
+            if self._over_editor(event.position().toPoint()):
+                super().mousePressEvent(event)
+            else:
+                self._text_overlay._commit()  # a click elsewhere finishes the edit
+                event.accept()
+            return
         if event.button() != Qt.MouseButton.LeftButton or self._session is None:
             super().mousePressEvent(event)
             return
@@ -436,6 +503,9 @@ class PageView(QGraphicsView):
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         pos = event.position().toPoint()
+        if self._text_overlay is not None:
+            super().mouseMoveEvent(event)
+            return
         if self._press is not None and event.buttons() & Qt.MouseButton.LeftButton:
             index, start, press_pos, _additive = self._press
             if self._rubber is None and (pos - press_pos).manhattanLength() < DRAG_THRESHOLD:
@@ -455,6 +525,9 @@ class PageView(QGraphicsView):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._text_overlay is not None:
+            super().mouseReleaseEvent(event)
+            return
         if event.button() == Qt.MouseButton.LeftButton and self._press is not None:
             index, _start, _pos, additive = self._press
             self._press = None
@@ -472,7 +545,21 @@ class PageView(QGraphicsView):
         super().mouseReleaseEvent(event)
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
-        # Reserved for in-place text editing (Phase 5); behave like a click for now.
+        if self._text_overlay is not None:
+            if self._over_editor(event.position().toPoint()):
+                super().mouseDoubleClickEvent(event)  # select a word in the editor
+            event.accept()
+            return
+        pos = event.position().toPoint()
+        found = self.candidates_at(pos)
+        if (event.button() == Qt.MouseButton.LeftButton and found and found[1]
+                and found[1][0].kind is Kind.TEXT):
+            obj = found[1][0]
+            self.set_selection([obj])
+            hit = self.page_at(pos)
+            self.textEditRequested.emit(obj, self.unrotated_point(hit[0], hit[1]))
+            event.accept()
+            return
         self.mousePressEvent(event)
 
     def leaveEvent(self, event) -> None:
@@ -480,6 +567,9 @@ class PageView(QGraphicsView):
         super().leaveEvent(event)
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        if self._text_overlay is not None:
+            super().contextMenuEvent(event)  # the editor's own menu
+            return
         if self._session is None or not self._context_actions:
             return
         found = self.candidates_at(event.pos())
