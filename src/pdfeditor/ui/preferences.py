@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, fields
 
-from PySide6.QtCore import QSettings, Signal
+from PySide6.QtCore import QSettings, QSize, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
@@ -166,9 +166,10 @@ class PreferencesDialog(QDialog):
         memory.addRow("Undo history, at most:", self.undo_steps)
         memory.addRow("Memory for undo history:", self.undo_mb)
         memory.addRow("Memory for rendered pages:", self.cache_mb)
-        note = QLabel("Each undo step keeps a copy of the document. When either limit is "
-                      "reached, the oldest steps are forgotten.")
-        note.setWordWrap(True)
+        # Explicit line breaks, not word wrap: a wrapped label's height depends on its
+        # width, which QTabWidget ignores when sizing, so the dialog opened too small.
+        note = QLabel("Each undo step keeps a copy of the document.\n"
+                      "When either limit is reached, the oldest steps are forgotten.")
         note.setEnabled(False)
         memory.addRow(note)
         self.tabs.addTab(_page(memory), "Memory")
@@ -196,6 +197,9 @@ class PreferencesDialog(QDialog):
         layout.addWidget(self.tabs)
         layout.addWidget(buttons)
         self.set_preferences(prefs)
+        # A little room beyond the exact fit: styles draw focus frames and spin box
+        # arrows slightly outside the size they report.
+        self.resize(self.sizeHint() + QSize(40, 24))
 
     def set_preferences(self, prefs: Preferences) -> None:
         self.zoom.setCurrentIndex(self.zoom.findData(prefs.view_zoom))
