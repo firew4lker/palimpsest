@@ -11,6 +11,12 @@ selects it (clicking the same spot again cycles through overlapping objects);
 Ctrl/Shift+click adds or removes; dragging on empty page space draws a
 rubber band that selects everything inside it.
 
+Moving: dragging selected objects (or an object, which selects it) moves them; the
+arrow keys nudge the selection (Shift: fine steps). While moving, the page is shown
+without the objects and the objects follow the mouse (``placement.preview``); on
+release, or a moment after the last nudge, ``moveRequested`` asks the main window to
+move them. Shift while dragging keeps the move horizontal or vertical; Esc cancels.
+
 Text editing: double-clicking text asks (``textEditRequested``) for an inline
 editor, which the main window opens with ``start_text_edit``. While it is open,
 mouse and key events over it go to the editor; a click elsewhere commits it.
@@ -25,14 +31,17 @@ from enum import Enum
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QAction, QBrush, QColor, QContextMenuEvent, QKeyEvent, QMouseEvent, QPainter, QPen,
-    QPixmap, QTransform, QWheelEvent,
+    QImage, QPixmap, QTransform, QWheelEvent,
 )
-from PySide6.QtWidgets import QGraphicsItem, QGraphicsRectItem, QGraphicsScene, QGraphicsView, QMenu
+from PySide6.QtWidgets import (
+    QGraphicsItem, QGraphicsPixmapItem, QGraphicsRectItem, QGraphicsScene, QGraphicsView,
+    QMenu,
+)
 
 import pymupdf
 
-from pdfeditor.core import objects
-from pdfeditor.core.objects import Kind, PageObject
+from pdfeditor.core import objects, placement
+from pdfeditor.core.objects import Kind, ObjectError, PageObject
 from pdfeditor.core.session import DocumentSession
 from pdfeditor.core.text_edit import Line
 from pdfeditor.ui.imaging import render_pixmap
@@ -47,6 +56,54 @@ BACKGROUND = QColor("#525659")
 SELECTION_COLOR = QColor(30, 120, 255)
 DRAG_THRESHOLD = 4              # pixels before a press becomes a rubber-band drag
 SAME_SPOT = 3                   # pixels: repeated clicks here cycle candidates
+NUDGE_STEP = 5.0                # points per arrow key press
+FINE_NUDGE_STEP = 0.5           # points per Shift+arrow key press
+NUDGE_COMMIT_MS = 700           # nudges are applied this long after the last key press
+
+
+class MovePreview:
+    """A move in progress: the page without the objects, the objects on top, shifted."""
+
+    def __init__(self, view: PageView, index: int, targets: list[PageObject],
+                 shown: placement.Preview) -> None:
+        self.index = index
+        self.targets = targets
+        self.dx = self.dy = 0.0
+        page_item = view._items[index]
+        width = page_item.boundingRect().width()
+        self.background = QGraphicsPixmapItem(_qpixmap(shown.background), page_item)
+        self.background.setScale(width / shown.background.width)
+        self.background.setZValue(1)
+        self.background.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
+        self.objects = QGraphicsPixmapItem(_qpixmap(shown.objects), page_item)
+        self.objects.setScale(shown.rect.width / shown.objects.width)
+        self.objects.setZValue(2)
+        self.objects.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
+        self.origin = QPointF(shown.rect.x0, shown.rect.y0)
+        self.outlines = list(view._selection_items)
+        for item in (self.background, self.objects):
+            item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        self.set_offset(0.0, 0.0)
+
+    def set_offset(self, dx: float, dy: float) -> None:
+        self.dx, self.dy = dx, dy
+        self.objects.setPos(self.origin + QPointF(dx, dy))
+        for item in self.outlines:
+            item.setPos(dx, dy)
+
+    def remove(self, scene) -> None:
+        for item in (self.background, self.objects):
+            if item.scene() is not None:
+                scene.removeItem(item)
+        for item in self.outlines:
+            if item.scene() is not None:
+                item.setPos(0, 0)
+
+
+def _qpixmap(pix) -> QPixmap:
+    fmt = QImage.Format.Format_RGBA8888 if pix.alpha else QImage.Format.Format_RGB888
+    image = QImage(pix.samples, pix.width, pix.height, pix.stride, fmt)
+    return QPixmap.fromImage(image)   # copies the buffer
 
 
 class FitMode(Enum):
@@ -108,6 +165,9 @@ class PageView(QGraphicsView):
     zoomChanged = Signal(float)
     selectionChanged = Signal()
     textEditRequested = Signal(object, object)  # PageObject, unrotated pymupdf.Point
+    moveRequested = Signal(object, float, float)  # objects, displayed offset (points)
+    moveFailed = Signal(str)
+    movePendingChanged = Signal(bool)   # a move is being shown, not yet applied
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -155,6 +215,16 @@ class PageView(QGraphicsView):
         self._last_click: tuple[int, QPoint, int] | None = None  # page, pos, candidate index
         self._context_actions: list[QAction | None] = []
         self._text_overlay: TextOverlay | None = None
+        # Moving objects.
+        self._drag: dict | None = None          # press on an object, maybe a drag
+        self._move: MovePreview | None = None
+        self.nudge_step = NUDGE_STEP
+        self.fine_nudge_step = FINE_NUDGE_STEP
+        self._nudge_timer = QTimer(self)
+        self._nudge_timer.setSingleShot(True)
+        self._nudge_timer.setInterval(NUDGE_COMMIT_MS)
+        self._nudge_timer.timeout.connect(self.commit_pending_move)
+        self.context_point: tuple[int, QPointF] | None = None   # last right-click
 
     # ---------------------------------------------------------------- document
 
@@ -172,6 +242,9 @@ class PageView(QGraphicsView):
         scroll = (bar.value(), self.horizontalScrollBar().value())
         # Overlays are deleted with the scene; selected objects are stale anyway.
         self._text_overlay = None
+        self._move = None
+        self._drag = None
+        self._nudge_timer.stop()
         self._selection_items.clear()
         self._hover_item = None
         self._hover_obj = None
@@ -327,6 +400,23 @@ class PageView(QGraphicsView):
             super().keyPressEvent(event)  # to the editor
             return
         key = event.key()
+        arrows = {Qt.Key.Key_Left: (-1, 0), Qt.Key.Key_Right: (1, 0),
+                  Qt.Key.Key_Up: (0, -1), Qt.Key.Key_Down: (0, 1)}
+        mods = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+        if key in arrows and self._selection and mods in (
+                Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.ShiftModifier):
+            step = self.fine_nudge_step if mods else self.nudge_step
+            self.nudge(arrows[key][0] * step, arrows[key][1] * step)
+            event.accept()
+            return
+        if key == Qt.Key.Key_Escape and self._move is not None:
+            self.cancel_move()
+            event.accept()
+            return
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self._move is not None:
+            self.commit_pending_move()
+            event.accept()
+            return
         if key == Qt.Key.Key_Escape and self._selection:
             self.clear_selection()
         elif key == Qt.Key.Key_Home:
@@ -356,6 +446,8 @@ class PageView(QGraphicsView):
         self.set_selection([])
 
     def set_selection(self, selection: list[PageObject]) -> None:
+        if self._move is not None:
+            self.cancel_move()   # callers apply a pending move first if they want it
         self._selection = list(selection)
         for item in self._selection_items:
             self.scene().removeItem(item)
@@ -365,6 +457,7 @@ class PageView(QGraphicsView):
         self.selectionChanged.emit()
 
     def select_all_on_page(self, index: int | None = None) -> None:
+        self.commit_pending_move()
         index = self._current if index is None else index
         if self._session is not None and 0 <= index < len(self._items):
             self.set_selection(objects.page_objects(self._session, index))
@@ -429,6 +522,63 @@ class PageView(QGraphicsView):
             self._hover_item = _overlay(_qrect(obj.display_bbox), self._items[obj.page],
                                         hover=True)
 
+    # ----------------------------------------------------------------- moving
+
+    @property
+    def is_moving(self) -> bool:
+        return self._move is not None
+
+    @property
+    def move_offset(self) -> tuple[float, float]:
+        return (self._move.dx, self._move.dy) if self._move is not None else (0.0, 0.0)
+
+    def _begin_move(self) -> bool:
+        """Start showing a move of the selection (all on one page). False if not possible."""
+        if self._move is not None:
+            return True
+        targets = list(self._selection)
+        if not targets or self._session is None or len({o.page for o in targets}) != 1:
+            return False
+        self._set_hover(None)
+        try:
+            shown = placement.preview(self._session, targets, self._target_scale())
+        except ObjectError as exc:
+            self.moveFailed.emit(str(exc))
+            return False
+        self._move = MovePreview(self, targets[0].page, targets, shown)
+        self.movePendingChanged.emit(True)
+        return True
+
+    def nudge(self, dx: float, dy: float) -> None:
+        """Move the selection by (dx, dy) points; applied after a short pause."""
+        if not self._begin_move():
+            return
+        self._move.set_offset(self._move.dx + dx, self._move.dy + dy)
+        self._nudge_timer.start()
+
+    def commit_pending_move(self) -> bool:
+        """Apply the move being shown (if any). True if one was applied."""
+        self._nudge_timer.stop()
+        move, self._move = self._move, None
+        if move is None:
+            return False
+        move.remove(self.scene())
+        self.movePendingChanged.emit(False)
+        if abs(move.dx) < 1e-6 and abs(move.dy) < 1e-6:
+            return False
+        self.moveRequested.emit(move.targets, move.dx, move.dy)
+        return True
+
+    def cancel_move(self) -> None:
+        self._nudge_timer.stop()
+        move, self._move = self._move, None
+        if move is not None:
+            move.remove(self.scene())
+            self.movePendingChanged.emit(False)
+
+    def _local_point(self, index: int, pos: QPoint) -> QPointF:
+        return self._items[index].mapFromScene(self.mapToScene(pos))
+
     # ------------------------------------------------------------ text editing
 
     @property
@@ -492,7 +642,21 @@ class PageView(QGraphicsView):
         additive = bool(event.modifiers() & (Qt.KeyboardModifier.ControlModifier
                                              | Qt.KeyboardModifier.ShiftModifier))
         found = self.candidates_at(pos)
-        if found is not None and found[1]:
+        if found is not None and found[1] and not additive:
+            self.commit_pending_move()
+            found = self.candidates_at(pos)
+        if found is not None and found[1] and not additive:
+            # Maybe the start of a drag that moves the selection. Pressing on an
+            # object that isn't selected selects it; on a selected one, the click
+            # (which may pick another of the overlapping objects) waits for release.
+            index, candidates = found
+            on_selected = any(o in self._selection for o in candidates)
+            if not on_selected:
+                self.click_select(pos)
+            self._drag = {"index": index, "pos": QPoint(pos),
+                          "start": self._local_point(index, pos),
+                          "click_on_release": on_selected, "moving": False}
+        elif found is not None and found[1]:
             self.click_select(pos, additive=additive)
         elif found is not None:
             # Empty page space: maybe the start of a rubber-band drag.
@@ -509,6 +673,28 @@ class PageView(QGraphicsView):
         if self._text_overlay is not None:
             super().mouseMoveEvent(event)
             return
+        if self._drag is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            drag = self._drag
+            if not drag["moving"]:
+                if (pos - drag["pos"]).manhattanLength() < DRAG_THRESHOLD:
+                    event.accept()
+                    return
+                drag["moving"] = self._begin_move()
+                if not drag["moving"]:
+                    self._drag = None
+                    event.accept()
+                    return
+                self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
+            now = self._local_point(drag["index"], pos)
+            dx, dy = now.x() - drag["start"].x(), now.y() - drag["start"].y()
+            if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                if abs(dx) >= abs(dy):
+                    dy = 0.0        # keep the move horizontal...
+                else:
+                    dx = 0.0        # ...or vertical
+            self._move.set_offset(dx, dy)
+            event.accept()
+            return
         if self._press is not None and event.buttons() & Qt.MouseButton.LeftButton:
             index, start, press_pos, _additive = self._press
             if self._rubber is None and (pos - press_pos).manhattanLength() < DRAG_THRESHOLD:
@@ -522,14 +708,28 @@ class PageView(QGraphicsView):
                 self._rubber.setRect(rect)
             event.accept()
             return
-        if not event.buttons() and self._session is not None:
+        if not event.buttons() and self._session is not None and self._move is None:
             found = self.candidates_at(pos)
             self._set_hover(found[1][0] if found and found[1] else None)
+            over_selected = bool(found and any(o in self._selection for o in found[1]))
+            if over_selected:
+                self.viewport().setCursor(Qt.CursorShape.SizeAllCursor)
+            else:
+                self.viewport().unsetCursor()
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if self._text_overlay is not None:
             super().mouseReleaseEvent(event)
+            return
+        if event.button() == Qt.MouseButton.LeftButton and self._drag is not None:
+            drag, self._drag = self._drag, None
+            if drag["moving"]:
+                self.viewport().setCursor(Qt.CursorShape.SizeAllCursor)
+                self.commit_pending_move()
+            elif drag["click_on_release"]:
+                self.click_select(event.position().toPoint())
+            event.accept()
             return
         if event.button() == Qt.MouseButton.LeftButton and self._press is not None:
             index, _start, _pos, additive = self._press
@@ -575,6 +775,9 @@ class PageView(QGraphicsView):
             return
         if self._session is None or not self._context_actions:
             return
+        self.commit_pending_move()
+        hit = self.page_at(event.pos())
+        self.context_point = (hit[0], QPointF(hit[1])) if hit else None
         found = self.candidates_at(event.pos())
         if found and found[1] and not any(o in self._selection for o in found[1]):
             self.set_selection([found[1][0]])
@@ -585,6 +788,7 @@ class PageView(QGraphicsView):
             else:
                 menu.addAction(action)
         menu.exec(event.globalPos())
+        self.context_point = None
 
     # -------------------------------------------------------------- rendering
 

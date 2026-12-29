@@ -51,6 +51,9 @@ class PageObject:
     hit_boxes: tuple[Box, ...]  # displayed coordinates
     text: str = ""             # TEXT: the line's characters
     origins: tuple[tuple[float, float], ...] = ()  # TEXT: glyph origins (unrotated)
+    # TEXT: origins of the line's spaces; some may be gaps MuPDF reports as spaces, so
+    # they go with the line but needn't be found.
+    space_origins: tuple[tuple[float, float], ...] = ()
     xref: int = 0              # IMAGE: image object number (0 = inline image)
     pixel_size: tuple[int, int] = (0, 0)           # IMAGE
     path_type: str = ""        # DRAWING: "f", "s" or "fs"
@@ -120,9 +123,24 @@ def _list_text(session: DocumentSession, index: int) -> list[PageObject]:
     return list_text_on_page(session.doc[index], index)
 
 
+def raw_text(page: pymupdf.Page) -> dict:
+    """``rawdict`` text of the page, including glyphs of lines that run off the page
+    (they belong to the line: moving it back must bring them along). Lines entirely
+    outside the page are left out."""
+    flags = pymupdf.TEXTFLAGS_RAWDICT & ~pymupdf.TEXT_MEDIABOX_CLIP
+    raw = page.get_text("rawdict", clip=pymupdf.INFINITE_RECT(), flags=flags)
+    area = page.rect * page.derotation_matrix   # the page, unrotated
+    for block in raw["blocks"]:
+        if "lines" in block:
+            block["lines"] = [ln for ln in block["lines"]
+                              if pymupdf.Rect(ln["bbox"]).intersects(area)]
+    raw["blocks"] = [b for b in raw["blocks"] if "lines" not in b or b["lines"]]
+    return raw
+
+
 def list_text_on_page(page: pymupdf.Page, index: int) -> list[PageObject]:
     objects: list[PageObject] = []
-    for block in page.get_text("rawdict")["blocks"]:
+    for block in raw_text(page)["blocks"]:
         for line in block.get("lines", []):
             chars = [c for span in line["spans"] for c in span["chars"]]
             visible = [c for c in chars if not c["c"].isspace()]
@@ -137,6 +155,7 @@ def list_text_on_page(page: pymupdf.Page, index: int) -> list[PageObject]:
                 hit_boxes=boxes,
                 text="".join(c["c"] for c in chars).strip(),
                 origins=tuple(tuple(c["origin"]) for c in visible),
+                space_origins=tuple(tuple(c["origin"]) for c in chars if c["c"].isspace()),
                 font_size=float(span.get("size", 0.0)),
                 angle=math.degrees(math.atan2(-sin, cos)),  # PyMuPDF y axis points down
                 color=int(span.get("color", 0)), alpha=int(span.get("alpha", 255)),
@@ -250,48 +269,72 @@ def delete_everywhere(session: DocumentSession, obj: PageObject) -> int:
     return len(pages)
 
 
+class TargetMatcher:
+    """Recognises the targets' glyphs, images and paths during content filtering."""
+
+    def __init__(self, targets: Sequence[PageObject]) -> None:
+        self.texts = [t for t in targets if t.kind is Kind.TEXT]
+        self.images = [t for t in targets if t.kind is Kind.IMAGE]
+        self.drawings = [t for t in targets if t.kind is Kind.DRAWING]
+        self.origins = PointSet([o for t in self.texts for o in t.origins])
+        self.spaces = PointSet([o for t in self.texts for o in t.space_origins])
+        self._image_boxes = [pymupdf.Rect(t.bbox) for t in self.images]
+        self._path_boxes = [_path_boxes(t) for t in self.drawings]
+        self.glyph_hits = 0
+        self.image_hits = 0
+        self.path_hits = [0] * len(self.drawings)
+
+    def glyph(self, origin: pymupdf.Point) -> bool:
+        if (origin.x, origin.y) in self.origins:
+            self.glyph_hits += 1
+            return True
+        return (origin.x, origin.y) in self.spaces
+
+    def image(self, rect: pymupdf.Rect) -> bool:
+        if any(_close(tuple(rect), tuple(box), IMAGE_TOLERANCE) for box in self._image_boxes):
+            self.image_hits += 1
+            return True
+        return False
+
+    def path(self, rect: pymupdf.Rect, kind: str = "") -> bool:
+        for i, boxes in enumerate(self._path_boxes):
+            if any(_close(tuple(rect), box, PATH_TOLERANCE) for box in boxes):
+                self.path_hits[i] += 1
+                return True
+        return False
+
+    def missing(self) -> str:
+        """Which kind of target was not found ("" if all were)."""
+        if self.glyph_hits < len(self.origins):
+            return "text"
+        if self.image_hits < len(self.images):
+            return "image"
+        if any(hits == 0 for hits in self.path_hits):
+            return "shape"
+        return ""
+
+
 def delete_on_page(page: pymupdf.Page, targets: list[PageObject], *, strict: bool = True) -> None:
     """Delete ``targets`` (all on this page) inside an open edit.
 
     With ``strict``, raise ObjectError if any target can't be located.
     """
-    texts = [t for t in targets if t.kind is Kind.TEXT]
-    images = [t for t in targets if t.kind is Kind.IMAGE]
-    drawings = [t for t in targets if t.kind is Kind.DRAWING]
-
-    origins = PointSet([o for t in texts for o in t.origins])
-    image_boxes = [pymupdf.Rect(t.bbox) for t in images]
-    path_boxes = [_path_boxes(t) for t in drawings]
-    path_hits = [0] * len(drawings)
-
-    def glyph(origin: pymupdf.Point) -> bool:
-        return (origin.x, origin.y) in origins
-
-    def image(rect: pymupdf.Rect) -> bool:
-        return any(_close(tuple(rect), tuple(box), IMAGE_TOLERANCE) for box in image_boxes)
-
-    def path(rect: pymupdf.Rect, kind: str) -> bool:
-        for i, boxes in enumerate(path_boxes):
-            if any(_close(tuple(rect), box, PATH_TOLERANCE) for box in boxes):
-                path_hits[i] += 1
-                return True
-        return False
-
-    result = filter_page(page,
-                         glyph=glyph if texts else None,
-                         image=image if images else None,
-                         path=path if drawings else None)
-
+    match = TargetMatcher(targets)
+    filter_page(page,
+                glyph=match.glyph if match.texts else None,
+                image=match.image if match.images else None,
+                path=match.path if match.drawings else None)
     if not strict:
         return
     # Every selected object must have been found; otherwise roll back.
-    if result.glyphs < len(origins):
+    missing = match.missing()
+    if missing == "text":
         raise ObjectError("Some of the selected text could not be located in the page "
                           "content, so nothing was deleted.")
-    if result.images < len(images):
+    if missing == "image":
         raise ObjectError("The selected image could not be located in the page content, "
                           "so nothing was deleted.")
-    if any(hits == 0 for hits in path_hits):
+    if missing == "shape":
         raise ObjectError("The selected shape could not be located in the page content, "
                           "so nothing was deleted.")
 

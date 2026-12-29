@@ -42,6 +42,7 @@ class FilterResult:
     glyphs: int = 0
     images: int = 0
     paths: int = 0
+    shadings: int = 0
     removed_glyph_origins: list[pymupdf.Point] = field(default_factory=list)
 
 
@@ -55,14 +56,35 @@ def _rect(r, transform: pymupdf.Matrix) -> pymupdf.Rect:
     return pymupdf.Rect(r.x0, r.y0, r.x1, r.y1) * transform
 
 
+def page_transform(page: pymupdf.Page) -> tuple[pymupdf.Matrix, pymupdf.Rect]:
+    """MuPDF's rendering transform (PDF user space -> displayed page, 72 dpi, rotation
+    applied) and the visible page box in PDF user space."""
+    pdf_page = _as_pdf_page(page)
+    media, ctm = mupdf.FzRect(), mupdf.FzMatrix()
+    mupdf.pdf_page_transform(pdf_page, media, ctm)
+    return (pymupdf.Matrix(ctm.a, ctm.b, ctm.c, ctm.d, ctm.e, ctm.f),
+            pymupdf.Rect(media.x0, media.y0, media.x1, media.y1))
+
+
+def pdf_to_page(page: pymupdf.Page) -> pymupdf.Matrix:
+    """PDF user space -> PyMuPDF page coordinates (unrotated, top-left of the crop box).
+
+    ``page.transformation_matrix`` drops the crop box offset on rotated pages, so this
+    takes MuPDF's rendering transform (rotation included) and rotates it back.
+    """
+    return page_transform(page)[0] * page.derotation_matrix
+
+
 def filter_page(page: pymupdf.Page, *, glyph: GlyphTest | None = None,
                 image: RectTest | None = None, path: PathTest | None = None,
-                dry_run: bool = False) -> FilterResult:
-    """Remove every glyph/image/path for which the matching test returns True.
+                shading: RectTest | None = None, dry_run: bool = False) -> FilterResult:
+    """Remove every glyph/image/path/shading for which the matching test returns True.
+
+    Clipping paths are never removed (what remains keeps its exact appearance).
 
     With ``dry_run`` nothing is written; the result still reports what would go.
     """
-    to_page = page.transformation_matrix  # PDF space -> PyMuPDF space
+    to_page = pdf_to_page(page)
     result = FilterResult()
     errors: list[BaseException] = []
 
@@ -71,7 +93,7 @@ def filter_page(page: pymupdf.Page, *, glyph: GlyphTest | None = None,
             super().__init__()
             if glyph is not None:
                 self.use_virtual_text_filter()
-            if image is not None or path is not None:
+            if image is not None or path is not None or shading is not None:
                 self.use_virtual_culler()
 
         def text_filter(self, ctx, ucsbuf, ucslen, trm, ctm, bbox, *rest) -> int:
@@ -95,6 +117,10 @@ def filter_page(page: pymupdf.Page, *, glyph: GlyphTest | None = None,
                 elif kind in PATH_KINDS and path is not None:
                     if path(_rect(bbox, to_page), PATH_KINDS[kind]):
                         result.paths += 1
+                        return 1
+                elif kind == mupdf.FZ_CULL_SHADING and shading is not None:
+                    if shading(_rect(bbox, to_page)):
+                        result.shadings += 1
                         return 1
             except BaseException as exc:
                 errors.append(exc)

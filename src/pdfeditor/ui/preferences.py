@@ -8,7 +8,7 @@ from PySide6.QtCore import QSettings, QSize, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
-    QLabel, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
+    QDoubleSpinBox, QLabel, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from pdfeditor.core import session as core_session
@@ -33,6 +33,8 @@ class Preferences:
     # Editing
     edit_fit: str = text_edit.Fit.KEEP.value
     edit_showInfo: bool = True               # font/length label above the text editor
+    edit_nudge: float = 5.0                  # points moved per arrow key press
+    edit_fineNudge: float = 0.5              # ... per Shift+arrow key press
     # Memory
     memory_undoSteps: int = core_session.MAX_UNDO_STEPS
     memory_undoMB: int = core_session.UNDO_BUDGET_BYTES // MB
@@ -42,7 +44,8 @@ class Preferences:
     save_compact: bool = True                # merge duplicates and compress streams
 
     LIMITS = {"memory_undoSteps": (1, 1000), "memory_undoMB": (16, 16384),
-              "memory_cacheMB": (16, 4096)}
+              "memory_cacheMB": (16, 4096), "edit_nudge": (0.1, 100.0),
+              "edit_fineNudge": (0.01, 10.0)}
 
     @staticmethod
     def key(name: str) -> str:
@@ -81,6 +84,11 @@ def _convert(raw, default):
         if isinstance(raw, str):
             return raw.strip().lower() in ("true", "1", "yes", "on")
         return bool(raw)
+    if isinstance(default, float):
+        try:
+            return float(raw)
+        except (TypeError, ValueError):
+            return default
     if isinstance(default, int):
         try:
             return int(raw)
@@ -151,6 +159,10 @@ class PreferencesDialog(QDialog):
         editing = QFormLayout()
         editing.addRow("When edited text is longer:", self.fit)
         editing.addRow(self.show_info)
+        self.nudge = _double_spin(*Preferences.LIMITS["edit_nudge"], 1)
+        self.fine_nudge = _double_spin(*Preferences.LIMITS["edit_fineNudge"], 2)
+        editing.addRow("Arrow keys move objects by:", self.nudge)
+        editing.addRow("Shift+arrow keys move them by:", self.fine_nudge)
         self.tabs.addTab(_page(editing), "Editing")
 
         # Memory
@@ -207,6 +219,8 @@ class PreferencesDialog(QDialog):
         self.background.set_color(prefs.view_background)
         self.fit.setCurrentIndex(self.fit.findData(prefs.edit_fit))
         self.show_info.setChecked(prefs.edit_showInfo)
+        self.nudge.setValue(prefs.edit_nudge)
+        self.fine_nudge.setValue(prefs.edit_fineNudge)
         self.undo_steps.setValue(prefs.memory_undoSteps)
         self.undo_mb.setValue(prefs.memory_undoMB)
         self.cache_mb.setValue(prefs.memory_cacheMB)
@@ -221,6 +235,8 @@ class PreferencesDialog(QDialog):
             view_background=self.background.color,
             edit_fit=self.fit.currentData(),
             edit_showInfo=self.show_info.isChecked(),
+            edit_nudge=self.nudge.value(),
+            edit_fineNudge=self.fine_nudge.value(),
             memory_undoSteps=self.undo_steps.value(),
             memory_undoMB=self.undo_mb.value(),
             memory_cacheMB=self.cache_mb.value(),
@@ -242,4 +258,13 @@ def _spin(low: int, high: int, suffix: str, step: int = 1) -> QSpinBox:
     box.setRange(low, high)
     box.setSuffix(suffix)
     box.setSingleStep(step)
+    return box
+
+
+def _double_spin(low: float, high: float, decimals: int) -> QDoubleSpinBox:
+    box = QDoubleSpinBox()
+    box.setRange(low, high)
+    box.setDecimals(decimals)
+    box.setSuffix(" pt")
+    box.setSingleStep(10 ** -(decimals - 1) if decimals > 1 else 1.0)
     return box

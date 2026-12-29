@@ -314,3 +314,141 @@ def _repositions_next(ops: list, start: int) -> bool:
         if op not in _POSITION_FREE:
             return False
     return False
+
+
+# ------------------------------------------------------------ drawing order
+
+# Operators that paint a path (each is one event for MuPDF's content filter).
+PAINT_OPS = {"f", "F", "f*", "S", "s", "B", "B*", "b", "b*"}
+
+
+def _event_counts(doc: pymupdf.Document, owner: int, ops: list, *, is_page: bool,
+                  depth: int = 0) -> list[int] | None:
+    """How many drawing events (glyphs, images, painted paths, shadings) each operator
+    produces, in the order MuPDF's content filter reports them. None if that can't be
+    counted (unusual font encodings, too deep nesting)."""
+    if depth > MAX_FORM_DEPTH:
+        return None
+    counts: list[int] = []
+    code_length: int | None = 1
+    for item in ops:
+        op = operator(item)
+        n = 0
+        if op == "Tf":
+            font = resource_xref(doc, owner, "Font", str(item.operands[0])[1:],
+                                 is_page=is_page)
+            code_length = _code_length(doc, font)
+        elif op in SHOW_OPS:
+            if code_length is None:
+                return None
+            n = _shown_glyphs(item, code_length)
+        elif op in PAINT_OPS or op == "sh" or op == "INLINE IMAGE":
+            n = 1
+        elif op == "Do":
+            child = resource_xref(doc, owner, "XObject", str(item.operands[0])[1:],
+                                  is_page=is_page)
+            subtype = doc.xref_get_key(child, "Subtype")[1] if child else ""
+            if subtype == "/Image":
+                n = 1
+            elif subtype == "/Form":
+                inner = _event_counts(doc, child, form_ops(doc, child), is_page=False,
+                                      depth=depth + 1)
+                if inner is None:
+                    return None
+                n = sum(inner)
+        counts.append(n)
+    return counts
+
+
+@dataclass
+class DrawPoint:
+    index: int                  # insert before ops[index]
+    ctm: pymupdf.Matrix         # CTM there (undo it to draw in page space)
+
+
+def drawing_insertion_point(doc: pymupdf.Document, page: pymupdf.Page, ops: list,
+                            events_before: int, total_events: int) -> DrawPoint | None:
+    """Where to draw something so that it comes right after the first
+    ``events_before`` drawing events (keeping its place in the stacking order).
+
+    The point is outside text objects and at the page's base nesting level (the
+    level of ``q``/``Q`` that encloses all drawing), so no local clip applies there.
+    None if events can't be counted, or don't add up to ``total_events`` (what
+    MuPDF reported), so the caller can fall back to drawing on top.
+    """
+    counts = _event_counts(doc, page.xref, ops, is_page=True)
+    if counts is None or sum(counts) != total_events:
+        return None
+    # Graphics state before each operator.
+    depth, in_text = 0, False
+    ctm = pymupdf.Matrix(pymupdf.Identity)
+    stack: list[pymupdf.Matrix] = []
+    states = []
+    for item in ops:
+        states.append((depth, in_text, pymupdf.Matrix(ctm)))
+        op = operator(item)
+        if op == "q":
+            stack.append(pymupdf.Matrix(ctm))
+            depth += 1
+        elif op == "Q":
+            ctm = stack.pop() if stack else ctm
+            depth = max(0, depth - 1)
+        elif op == "cm" and len(item.operands) == 6:
+            ctm = pymupdf.Matrix(*(float(v) for v in item.operands)) * ctm
+        elif op == "BT":
+            in_text = True
+        elif op == "ET":
+            in_text = False
+    states.append((depth, in_text, pymupdf.Matrix(ctm)))
+    # The base level: the lowest nesting depth anywhere from the first drawing operator
+    # to the last (between separate q...Q groups that is their outer level; a q...Q
+    # around the whole page stays enclosing).
+    painting = [i for i, n in enumerate(counts) if n]
+    base = min(states[i][0] for i in range(painting[0], painting[-1] + 1)) \
+        if painting else 0
+    # Any boundary from just after the operator completing the first events_before
+    # events up to the operator with the next event keeps the drawing order exactly.
+    low, seen = 0, 0
+    if events_before > 0:
+        for i, n in enumerate(counts):
+            seen += n
+            if seen >= events_before:
+                low = i + 1
+                break
+    high = next((i for i in range(low, len(ops)) if counts[i]), len(ops))
+
+    def usable(i: int) -> bool:
+        level, text, _matrix = states[i]
+        return level == base and not text
+
+    for i in range(low, high + 1):
+        if usable(i):
+            return DrawPoint(i, states[i][2])
+    # None in between (the next event is in the same group or text object): the
+    # nearest usable point after it.
+    for i in range(high, len(ops) + 1):
+        if usable(i):
+            return DrawPoint(i, states[i][2])
+        if states[i][0] < base:
+            break
+    return None
+
+
+def drop_empty_forms(doc: pymupdf.Document, page: pymupdf.Page) -> int:
+    """Remove page-level invocations of forms that draw nothing (e.g. emptied by a
+    move or a deletion); returns how many. Forms that can't be counted are kept."""
+    ops = page_ops(page)
+    empty = set()
+    for i, item in enumerate(ops):
+        if operator(item) != "Do":
+            continue
+        child = resource_xref(doc, page.xref, "XObject", str(item.operands[0])[1:],
+                              is_page=True)
+        if not child or doc.xref_get_key(child, "Subtype")[1] != "/Form":
+            continue
+        counts = _event_counts(doc, child, form_ops(doc, child), is_page=False)
+        if counts is not None and sum(counts) == 0:
+            empty.add(i)
+    if empty:
+        set_page_ops(page, [item for i, item in enumerate(ops) if i not in empty])
+    return len(empty)

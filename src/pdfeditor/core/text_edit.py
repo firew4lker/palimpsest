@@ -28,8 +28,9 @@ from enum import Enum
 import pymupdf
 
 from pdfeditor.core import content_stream as cs
+from pdfeditor.core import objects as O
 from pdfeditor.core import fonts
-from pdfeditor.core.content_filter import PointSet, filter_page
+from pdfeditor.core.content_filter import PointSet, filter_page, pdf_to_page
 from pdfeditor.core.fonts import FontEncoder, FontError
 from pdfeditor.core.objects import Kind, PageObject
 from pdfeditor.core.session import DocumentSession
@@ -175,7 +176,7 @@ def cursor_index(line: Line, point: pymupdf.Point) -> int:
 def _find_raw_line(page: pymupdf.Page, obj: PageObject) -> dict:
     """The rawdict line for ``obj`` (same enumeration as objects._list_text)."""
     index = 0
-    for block in page.get_text("rawdict")["blocks"]:
+    for block in O.raw_text(page)["blocks"]:
         for line in block.get("lines", []):
             chars = [c for span in line["spans"] for c in span["chars"]]
             if not any(not c["c"].isspace() for c in chars):
@@ -544,18 +545,26 @@ def _verify(page: pymupdf.Page, line: Line, expected: str) -> None:
     d = line.direction
     size = max(st.size for st in line.styles)
     chars = []
-    for block in page.get_text("rawdict")["blocks"]:
+    per_line = []      # the same, per extracted line (tells overlapping text apart)
+    for block in O.raw_text(page)["blocks"]:
         for raw in block.get("lines", []):
+            own = []
             for span in raw["spans"]:
                 for c in span["chars"]:
                     delta = pymupdf.Point(c["origin"]) - line.origin
                     t = delta.x * d.x + delta.y * d.y
                     n = -delta.x * d.y + delta.y * d.x
                     if abs(n) < 0.3 * size and t > -0.5 * size:
-                        chars.append((t, c["c"]))
-    shown = "".join(ch for _t, ch in sorted(chars) if not ch.isspace())
+                        own.append((t, c["c"]))
+            chars += own
+            per_line.append(own)
+
+    def visible(items) -> str:
+        return "".join(ch for _t, ch in sorted(items) if not ch.isspace())
+
     wanted = "".join(ch for ch in expected if not ch.isspace())
-    if wanted not in shown:
+    if wanted not in visible(chars) and not any(wanted in visible(own)
+                                                 for own in per_line):
         raise TextEditError("The edited text could not be reproduced faithfully in "
                             "this font, so nothing was changed.")
 
@@ -635,7 +644,7 @@ def _write(doc: pymupdf.Document, page: pymupdf.Page, line: Line, out: list[_Out
 
 def _content(doc: pymupdf.Document, page: pymupdf.Page, line: Line, out: list[_Out],
              names: dict[int, str]) -> bytes:
-    to_pdf = ~page.transformation_matrix
+    to_pdf = ~pdf_to_page(page)
     d = line.direction
     a = (line.origin + d) * to_pdf
     b = line.origin * to_pdf

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QMimeData, QSettings, Qt, QTimer
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QMimeData, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QDragEnterEvent, QDropEvent, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFileDialog, QInputDialog, QLabel, QLineEdit,
@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from pdfeditor import __version__
-from pdfeditor.core import objects, pages, text_edit, watermarks
+from pdfeditor.core import objects, pages, placement, text_edit, watermarks
 from pdfeditor.core.objects import Kind, ObjectError, PageObject
 from pdfeditor.core.pages import PageError
 from pdfeditor.core.session import DocumentError, DocumentSession, PasswordRequired, SaveError
@@ -91,6 +91,9 @@ class MainWindow(QMainWindow):
                 action.setShortcuts(shortcut)
             else:
                 action.setShortcut(shortcut)
+        # First apply a pending nudge (slots run in connection order), so every
+        # command sees the objects where they are shown.
+        action.triggered.connect(self._apply_pending_move)
         action.triggered.connect(slot)
         self.addAction(action)  # shortcuts work even when the toolbar is hidden
         return action
@@ -144,6 +147,13 @@ class MainWindow(QMainWindow):
             self.page_view, "Dese&lect", self.page_view.clear_selection, None)
         self.edit_text_action = self._local_action(
             self.page_view, "&Edit Text", lambda: self.edit_text(), "F2", "edit-rename")
+        self.cut_action = self._local_action(
+            self.page_view, "Cu&t", self.cut_selection, SK.Cut, "edit-cut")
+        self.copy_action = self._local_action(
+            self.page_view, "&Copy", self.copy_selection, SK.Copy, "edit-copy")
+        self.paste_action = self._local_action(
+            self.page_view, "&Paste", lambda: self.paste(), SK.Paste, "edit-paste")
+        self._clipboard_fragment: placement.Fragment | None = None
         self.fit_actions: dict[text_edit.Fit, QAction] = {}
         group = QActionGroup(self)
         labels = {text_edit.Fit.KEEP: "&Keep Length (May Run Over)",
@@ -232,7 +242,7 @@ class MainWindow(QMainWindow):
             *self.page_actions,
         ]
         self.selection_actions = [self.delete_selection_action, self.delete_everywhere_action,
-                                  self.deselect_action]
+                                  self.deselect_action, self.cut_action, self.copy_action]
 
     def _build_menus(self) -> None:
         bar = self.menuBar()
@@ -250,6 +260,10 @@ class MainWindow(QMainWindow):
         edit_menu = bar.addMenu("&Edit")
         edit_menu.addAction(self.undo_action)
         edit_menu.addAction(self.redo_action)
+        edit_menu.addSeparator()
+        edit_menu.addAction(self.cut_action)
+        edit_menu.addAction(self.copy_action)
+        edit_menu.addAction(self.paste_action)
         edit_menu.addSeparator()
         edit_menu.addAction(self.edit_text_action)
         fit_menu = edit_menu.addMenu("When Edited Text Is &Longer")
@@ -305,6 +319,7 @@ class MainWindow(QMainWindow):
         # Right-click menu on the page.
         self.page_view.set_context_actions([
             self.edit_text_action, None,
+            self.cut_action, self.copy_action, self.paste_action, None,
             self.delete_selection_action, self.delete_everywhere_action, None,
             self.select_all_action])
 
@@ -390,6 +405,10 @@ class MainWindow(QMainWindow):
         self.page_view.zoomChanged.connect(lambda _z: self._update_zoom_box())
         self.page_view.selectionChanged.connect(self._on_selection_changed)
         self.page_view.textEditRequested.connect(self.edit_text)
+        self.page_view.moveRequested.connect(self.move_objects)
+        self.page_view.movePendingChanged.connect(lambda _pending: self._update_ui())
+        self.page_view.moveFailed.connect(lambda msg: self._show_error("Can't move", msg))
+        QApplication.clipboard().dataChanged.connect(self._update_paste_action)
         self.thumbnails.pageActivated.connect(self.page_view.go_to_page)
         model = self.thumbnails.thumbnail_model
         model.movePagesRequested.connect(self.move_pages_to)
@@ -551,6 +570,8 @@ class MainWindow(QMainWindow):
         self.page_view.set_background(prefs.view_background)
         self.page_view.set_cache_budget(prefs.memory_cacheMB * MB)
         self.page_view.show_edit_info = prefs.edit_showInfo
+        self.page_view.nudge_step = prefs.edit_nudge
+        self.page_view.fine_nudge_step = prefs.edit_fineNudge
         fit = text_edit.Fit(prefs.edit_fit)
         self.fit_actions[fit].setChecked(True)
         if self._session is not None:
@@ -648,6 +669,7 @@ class MainWindow(QMainWindow):
 
     def commit_text_edit(self) -> bool:
         """Apply the open editor's text (if any). False if the edit failed."""
+        self.page_view.commit_pending_move()
         if self._editing is None:
             return True
         obj, line = self._editing
@@ -690,6 +712,130 @@ class MainWindow(QMainWindow):
                     and abs(obj.origins[0][1] - line.origin.y) < 1:
                 return obj
         return None
+
+    # -------------------------------------------------- move, cut, copy, paste
+
+    def _apply_pending_move(self) -> None:
+        self.page_view.commit_pending_move()
+
+    def move_objects(self, targets: list, dx: float, dy: float) -> bool:
+        """Move objects by a displayed offset (from a drag or nudges) and select them."""
+        if self._session is None or not targets:
+            return False
+        try:
+            moved = placement.move_objects(self._session, targets, dx, dy)
+        except ObjectError as exc:
+            self._show_error("Can't move", str(exc))
+            self.page_view.reload(None)
+            return False
+        self._after_edit(None)
+        self.page_view.set_selection(moved)
+        self.statusBar().showMessage(
+            f"{self._session.undo_label} by {dx:+.1f}, {dy:+.1f} pt", 3000)
+        return True
+
+    def copy_selection(self) -> bool:
+        selection = self.page_view.selection
+        if not selection or self._session is None:
+            return False
+        try:
+            fragment = placement.copy_objects(self._session, selection)
+        except ObjectError as exc:
+            self._show_error("Can't copy", str(exc))
+            return False
+        self._put_on_clipboard(fragment)
+        self.statusBar().showMessage(
+            f"Copied {objects.delete_label(selection).removeprefix('Delete ')}", 3000)
+        return True
+
+    def cut_selection(self) -> bool:
+        selection = self.page_view.selection
+        if not selection or self._session is None:
+            return False
+        try:
+            fragment = placement.cut_objects(self._session, selection)
+        except ObjectError as exc:
+            self._show_error("Can't cut", str(exc))
+            return False
+        self._put_on_clipboard(fragment)
+        self._after_edit(None)
+        self.statusBar().showMessage(self._session.undo_label.replace("Cut", "Cut", 1), 3000)
+        return True
+
+    def _put_on_clipboard(self, fragment: placement.Fragment) -> None:
+        """Our own format (for pasting here or in another PDF Editor window), the text
+        and a picture of the objects (for other applications)."""
+        mime = QMimeData()
+        data = fragment.to_bytes()
+        mime.setData(placement.MIME_TYPE, QByteArray(data))
+        if fragment.text:
+            mime.setText(fragment.text)
+        picture = placement.fragment_image(fragment)
+        if picture is not None:
+            mime.setData("image/png", QByteArray(picture))
+        self._clipboard_fragment = fragment
+        self._clipboard_bytes = data
+        QApplication.clipboard().setMimeData(mime)
+        self._update_paste_action()
+
+    def _clipboard_content(self):
+        """("fragment", Fragment) / ("image", png bytes) / None."""
+        mime = QApplication.clipboard().mimeData()
+        if mime is None:
+            return None
+        if mime.hasFormat(placement.MIME_TYPE):
+            data = bytes(mime.data(placement.MIME_TYPE).data())
+            if self._clipboard_fragment is not None and data == getattr(
+                    self, "_clipboard_bytes", None):
+                return "fragment", self._clipboard_fragment   # keeps the paste count
+            try:
+                return "fragment", placement.Fragment.from_bytes(data)
+            except (ValueError, KeyError, TypeError):
+                return None
+        if mime.hasImage():
+            image = mime.imageData()
+            if image is not None and not image.isNull():
+                buffer = QBuffer()
+                buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+                image.save(buffer, "PNG")
+                return "image", bytes(buffer.data().data())
+        return None
+
+    def paste(self, at=None) -> bool:
+        """Paste onto the current page: at ``at`` or the right-clicked point if given,
+        else where the objects were copied from (stepped aside over the originals)."""
+        if self._session is None:
+            return False
+        content = self._clipboard_content()
+        if content is None:
+            self.statusBar().showMessage("Nothing to paste: copy objects or an image "
+                                         "first", 4000)
+            return False
+        index = self.page_view.current_page
+        point = self.page_view.context_point
+        if at is None and point is not None:
+            index, at = point[0], (point[1].x(), point[1].y())
+        kind, value = content
+        try:
+            if kind == "fragment":
+                offset = placement.paste_offset(self._session, index, value, at)
+                pasted = placement.paste(self._session, index, value, offset)
+            else:
+                pasted = placement.paste_image(self._session, index, value, at)
+        except ObjectError as exc:
+            self._show_error("Can't paste", str(exc))
+            return False
+        self._after_edit(None)
+        self.page_view.set_selection(pasted)
+        self.statusBar().showMessage(self._session.undo_label, 3000)
+        return True
+
+    def _update_paste_action(self) -> None:
+        mime = QApplication.clipboard().mimeData()
+        can = bool(mime is not None and (mime.hasFormat(placement.MIME_TYPE)
+                                         or mime.hasImage()))
+        self.paste_action.setEnabled(self._session is not None and can
+                                     and self._editing is None)
 
     def delete_selection(self) -> None:
         selection = self.page_view.selection
@@ -999,7 +1145,8 @@ class MainWindow(QMainWindow):
         self.zoom_box.setEnabled(has_doc)
 
         self.save_action.setEnabled(has_doc and session.modified)
-        self.undo_action.setEnabled(has_doc and session.can_undo)
+        self.undo_action.setEnabled(has_doc and (session.can_undo
+                                                 or self.page_view.is_moving))
         self.redo_action.setEnabled(has_doc and session.can_redo)
         self.undo_action.setText(f"&Undo {session.undo_label}" if has_doc and session.can_undo
                                  else "&Undo")
