@@ -157,6 +157,11 @@ class PreferencesDialog(QDialog):
         self.undo_steps = _spin(*Preferences.LIMITS["memory_undoSteps"], " steps")
         self.undo_mb = _spin(*Preferences.LIMITS["memory_undoMB"], " MB", step=64)
         self.cache_mb = _spin(*Preferences.LIMITS["memory_cacheMB"], " MB", step=32)
+        # Same width for all three, wide enough for the largest value and its unit.
+        boxes = (self.undo_steps, self.undo_mb, self.cache_mb)
+        width = max(b.sizeHint().width() for b in boxes)
+        for box in boxes:
+            box.setFixedWidth(width)
         memory = QFormLayout()
         memory.addRow("Undo history, at most:", self.undo_steps)
         memory.addRow("Memory for undo history:", self.undo_mb)
