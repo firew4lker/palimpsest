@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from pdfeditor import __version__
-from pdfeditor.core import objects, pages, placement, text_edit, watermarks
+from pdfeditor.core import objects, pages, paragraph, placement, text_edit, watermarks
 from pdfeditor.core.objects import Kind, ObjectError, PageObject
 from pdfeditor.core.pages import PageError
 from pdfeditor.core.session import DocumentError, DocumentSession, PasswordRequired, SaveError
@@ -147,6 +147,9 @@ class MainWindow(QMainWindow):
             self.page_view, "Dese&lect", self.page_view.clear_selection, None)
         self.edit_text_action = self._local_action(
             self.page_view, "&Edit Text", lambda: self.edit_text(), "F2", "edit-rename")
+        self.edit_paragraph_action = self._local_action(
+            self.page_view, "Edit &Paragraph", lambda: self.edit_paragraph(), "Shift+F2",
+            "format-justify-fill")
         self.cut_action = self._local_action(
             self.page_view, "Cu&t", self.cut_selection, SK.Cut, "edit-cut")
         self.copy_action = self._local_action(
@@ -168,7 +171,8 @@ class MainWindow(QMainWindow):
             self.fit_actions[fit] = action
         if not any(a.isChecked() for a in self.fit_actions.values()):
             self.fit_actions[text_edit.Fit.KEEP].setChecked(True)
-        self._editing: tuple[PageObject, text_edit.Line] | None = None
+        # (object, Line) for a line edit, (object, Paragraph) for a paragraph edit.
+        self._editing: tuple[PageObject, text_edit.Line | paragraph.Paragraph] | None = None
         self._plan_timer = QTimer(self)
         self._plan_timer.setSingleShot(True)
         self._plan_timer.setInterval(150)
@@ -266,6 +270,7 @@ class MainWindow(QMainWindow):
         edit_menu.addAction(self.paste_action)
         edit_menu.addSeparator()
         edit_menu.addAction(self.edit_text_action)
+        edit_menu.addAction(self.edit_paragraph_action)
         fit_menu = edit_menu.addMenu("When Edited Text Is &Longer")
         for action in self.fit_actions.values():
             fit_menu.addAction(action)
@@ -318,7 +323,7 @@ class MainWindow(QMainWindow):
             self.thumbnails.addAction(action)
         # Right-click menu on the page.
         self.page_view.set_context_actions([
-            self.edit_text_action, None,
+            self.edit_text_action, self.edit_paragraph_action, None,
             self.cut_action, self.copy_action, self.paste_action, None,
             self.delete_selection_action, self.delete_everywhere_action, None,
             self.select_all_action])
@@ -405,6 +410,7 @@ class MainWindow(QMainWindow):
         self.page_view.zoomChanged.connect(lambda _z: self._update_zoom_box())
         self.page_view.selectionChanged.connect(self._on_selection_changed)
         self.page_view.textEditRequested.connect(self.edit_text)
+        self.page_view.paragraphEditRequested.connect(self.edit_paragraph)
         self.page_view.moveRequested.connect(self.move_objects)
         self.page_view.movePendingChanged.connect(lambda _pending: self._update_ui())
         self.page_view.moveFailed.connect(lambda msg: self._show_error("Can't move", msg))
@@ -647,11 +653,46 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Editing text — Enter to apply, Esc to cancel")
         return True
 
+    def edit_paragraph(self, obj: PageObject | None = None, point=None) -> bool:
+        """Open the multi-line editor on the paragraph of a text line (default: the
+        selected one)."""
+        if self._session is None:
+            return False
+        self.commit_text_edit()
+        if obj is None:
+            selection = self.page_view.selection
+            if not selection or any(o.kind is not Kind.TEXT for o in selection):
+                return False
+            obj = selection[0]
+        try:
+            para = paragraph.read_paragraph(self._session, obj)
+        except text_edit.TextEditError as exc:
+            self._show_info("This text can't be edited", str(exc))
+            return False
+        cursor = paragraph.cursor_index(para, point) if point is not None else None
+        overlay = self.page_view.start_paragraph_edit(obj, para, cursor)
+        overlay.committed.connect(lambda _text: QTimer.singleShot(0, self.commit_text_edit))
+        overlay.cancelled.connect(lambda: QTimer.singleShot(0, self.cancel_text_edit))
+        overlay.textChanged.connect(lambda _text: self._plan_timer.start())
+        self._editing = (obj, para)
+        self._update_edit_plan()
+        self._update_ui()
+        self.statusBar().showMessage(
+            f"Editing a paragraph of {len(para.lines)} lines — Ctrl+Enter to apply, "
+            "Enter for a new paragraph, Esc to cancel")
+        return True
+
     def _update_edit_plan(self) -> None:
         overlay = self.page_view.text_overlay
         if self._editing is None or overlay is None:
             return
-        obj, _line = self._editing
+        obj, target = self._editing
+        if isinstance(target, paragraph.Paragraph):
+            try:
+                overlay.show_plan(paragraph.plan_paragraph_edit(target, overlay.text))
+            except text_edit.TextEditError as exc:
+                overlay.show_plan(None, str(exc))
+            return
         try:
             overlay.show_plan(text_edit.plan_edit(self._session, obj, overlay.text,
                                                   self.fit_mode))
@@ -679,6 +720,8 @@ class MainWindow(QMainWindow):
         self._plan_timer.stop()
         self.page_view.finish_text_edit()
         self.statusBar().clearMessage()
+        if isinstance(line, paragraph.Paragraph):
+            return self._commit_paragraph(obj, line, text)
         if text.strip() == line.text:
             self._update_ui()
             return True
@@ -700,6 +743,35 @@ class MainWindow(QMainWindow):
         if edited is not None:
             self.page_view.set_selection([edited])
         message = "Text edited"
+        if plan.substitutes:
+            message += " — font substituted: " + ", ".join(plan.substitutes)
+        self.statusBar().showMessage(message, 6000)
+        return True
+
+    def _commit_paragraph(self, obj: PageObject, para: paragraph.Paragraph,
+                          text: str) -> bool:
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            plan = paragraph.replace_paragraph(self._session, obj, text)
+        except text_edit.TextEditError as exc:
+            QApplication.restoreOverrideCursor()
+            self._show_error("Could not edit the paragraph", str(exc))
+            self._update_ui()
+            return False
+        except BaseException:
+            QApplication.restoreOverrideCursor()
+            self._update_ui()
+            raise
+        QApplication.restoreOverrideCursor()
+        if not plan.rewritten:
+            self._update_ui()
+            return True
+        self._after_edit(None)
+        self.page_view.set_selection(
+            paragraph.paragraph_lines(self._session, para.page, para, plan))
+        message = "Paragraph edited"
+        if plan.new_lines != plan.old_lines:
+            message += f" — now {plan.new_lines} lines (was {plan.old_lines})"
         if plan.substitutes:
             message += " — font substituted: " + ", ".join(plan.substitutes)
         self.statusBar().showMessage(message, 6000)
@@ -941,6 +1013,8 @@ class MainWindow(QMainWindow):
             action.setEnabled(bool(selection) and not editing)
         self.edit_text_action.setEnabled(not editing and len(selection) == 1
                                          and selection[0].kind is Kind.TEXT)
+        self.edit_paragraph_action.setEnabled(
+            not editing and bool(selection) and all(o.kind is Kind.TEXT for o in selection))
         if not selection:
             self.statusBar().clearMessage()
             return
@@ -1158,10 +1232,14 @@ class MainWindow(QMainWindow):
         selection = self.page_view.selection if has_doc else []
         self.edit_text_action.setEnabled(len(selection) == 1
                                          and selection[0].kind is Kind.TEXT)
+        self.edit_paragraph_action.setEnabled(
+            bool(selection) and all(o.kind is Kind.TEXT for o in selection))
+        self._update_paste_action()
         if self._editing is not None:
-            # Keys belong to the editor: Del, Ctrl+A, Ctrl+Z work on the text.
+            # Keys belong to the editor: Del, Ctrl+A, Ctrl+Z, Ctrl+V work on the text.
             for action in (*self.selection_actions, self.select_all_action,
-                           self.undo_action, self.redo_action, self.edit_text_action):
+                           self.undo_action, self.redo_action, self.edit_text_action,
+                           self.edit_paragraph_action, self.paste_action):
                 action.setEnabled(False)
 
         count = self.page_view.page_count

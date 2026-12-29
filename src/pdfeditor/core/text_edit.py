@@ -117,12 +117,14 @@ class Plan:
 
 # ===================================================================== reading
 
-def read_line(session: DocumentSession, obj: PageObject) -> Line:
-    """The line behind a TEXT object, with per-glyph styles. Raises TextEditError."""
+def read_line(session: DocumentSession, obj: PageObject, raw: dict | None = None) -> Line:
+    """The line behind a TEXT object, with per-glyph styles. Raises TextEditError.
+
+    ``raw``: the page's ``objects.raw_text``, when reading several lines of a page."""
     if obj.kind is not Kind.TEXT:
         raise TextEditError("Only text can be edited.")
     page = session.doc[obj.page]
-    raw_line = _find_raw_line(page, obj)
+    raw_line = _find_raw_line(page, obj, raw)
     if raw_line.get("wmode", 0):
         raise TextEditError("Vertical text can't be edited.")
 
@@ -173,10 +175,10 @@ def cursor_index(line: Line, point: pymupdf.Point) -> int:
     return len(line.glyphs)
 
 
-def _find_raw_line(page: pymupdf.Page, obj: PageObject) -> dict:
+def _find_raw_line(page: pymupdf.Page, obj: PageObject, raw: dict | None = None) -> dict:
     """The rawdict line for ``obj`` (same enumeration as objects._list_text)."""
     index = 0
-    for block in O.raw_text(page)["blocks"]:
+    for block in (raw or O.raw_text(page))["blocks"]:
         for line in block.get("lines", []):
             chars = [c for span in line["spans"] for c in span["chars"]]
             if not any(not c["c"].isspace() for c in chars):
@@ -484,6 +486,14 @@ def _layout(line: Line, new_text: str, fit: Fit, keep_start: bool = True):
             if factor == MIN_FIT:
                 plan.overflow = t0 + (new_end - t0) * factor - old_end
 
+    resolved = _resolve_fallbacks(line, fallbacks, plan.substitutes)
+    removed = line.all_origins[_origin_index(line, kept):]
+    return out, plan, resolved, removed
+
+
+def _resolve_fallbacks(line: Line, fallbacks: dict[int, str],
+                       substitutes: list[str]) -> dict[int, dict[str, fonts.Fallback]]:
+    """The fallback font for each character, per style; names used go to substitutes."""
     resolved: dict[int, dict[str, fonts.Fallback]] = {}
     for index, chars in fallbacks.items():
         st = line.styles[index]
@@ -493,10 +503,37 @@ def _layout(line: Line, new_text: str, fit: Fit, keep_start: bool = True):
             raise TextEditError(f"No installed font can draw “{missing}”.")
         resolved[index] = choice
         for fb in choice.values():
-            if fb.display not in plan.substitutes:
-                plan.substitutes.append(fb.display)
-    removed = line.all_origins[_origin_index(line, kept):]
-    return out, plan, resolved, removed
+            if fb.display not in substitutes:
+                substitutes.append(fb.display)
+    return resolved
+
+
+def _encoder_for(line: Line, style_index: int, ch: str) -> FontEncoder | None:
+    """The font of the line that draws ``ch`` in this style (its own, or one of the
+    same family and weight), or None if a fallback font is needed."""
+    style = line.styles[style_index]
+    family = _family(style)
+    relatives = [st.encoder for st in line.styles
+                 if st.encoder is not None and st is not style and _family(st) == family]
+    relatives.sort(key=lambda e: e.substitute)   # originals first
+    enc = style.encoder
+    if enc is not None and enc.substitute:
+        enc = next((r for r in relatives if not r.substitute and r.can_draw(ch)), enc)
+    if enc is None or not enc.can_draw(ch):
+        enc = next((r for r in relatives if r.can_draw(ch)), enc)
+    if enc is not None and (enc.can_draw(ch) or ch == " "):
+        return enc
+    return None
+
+
+def _natural_advance(line: Line, style_index: int, enc: FontEncoder | None,
+                     ch: str) -> float:
+    """Advance of ``ch`` in the style, with its character spacing (no word spacing)."""
+    style = line.styles[style_index]
+    adv = enc.advance(ch) if enc is not None else None
+    if adv is None:
+        adv = _fallback_advance(style, ch)
+    return style.hscale * adv * style.size + style.spacing
 
 
 def _family(style: Style) -> tuple[str, bool, bool]:

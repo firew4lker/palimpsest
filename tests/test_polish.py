@@ -225,7 +225,7 @@ def test_dialog_filter_finds_commands_and_keys(window):
     dialog.filter.setText("F2")
     visible = [dialog.table.item(r, 0).text() for r in range(dialog.table.rowCount())
                if not dialog.table.isRowHidden(r)]
-    assert visible == ["Edit ▸ Edit Text"]
+    assert visible == ["Edit ▸ Edit Text", "Edit ▸ Edit Paragraph"]
 
 
 def test_unknown_or_broken_saved_shortcuts_are_ignored(settings, qapp):

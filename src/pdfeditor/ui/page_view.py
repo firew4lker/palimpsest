@@ -18,7 +18,8 @@ release, or a moment after the last nudge, ``moveRequested`` asks the main windo
 move them. Shift while dragging keeps the move horizontal or vertical; Esc cancels.
 
 Text editing: double-clicking text asks (``textEditRequested``) for an inline
-editor, which the main window opens with ``start_text_edit``. While it is open,
+editor, which the main window opens with ``start_text_edit`` (one line) or
+``start_paragraph_edit`` (a paragraph; Ctrl+double-click). While it is open,
 mouse and key events over it go to the editor; a click elsewhere commits it.
 """
 
@@ -45,7 +46,8 @@ from pdfeditor.core.objects import Kind, ObjectError, PageObject
 from pdfeditor.core.session import DocumentSession
 from pdfeditor.core.text_edit import Line
 from pdfeditor.ui.imaging import render_pixmap
-from pdfeditor.ui.text_overlay import TextOverlay
+from pdfeditor.core.paragraph import Paragraph
+from pdfeditor.ui.text_overlay import ParagraphOverlay, TextOverlay
 
 PAGE_GAP = 12.0                 # points between and around pages
 BASE_SCALE = 96 / 72            # screen pixels per point at 100% zoom
@@ -165,6 +167,7 @@ class PageView(QGraphicsView):
     zoomChanged = Signal(float)
     selectionChanged = Signal()
     textEditRequested = Signal(object, object)  # PageObject, unrotated pymupdf.Point
+    paragraphEditRequested = Signal(object, object)  # PageObject, unrotated point
     moveRequested = Signal(object, float, float)  # objects, displayed offset (points)
     moveFailed = Signal(str)
     movePendingChanged = Signal(bool)   # a move is being shown, not yet applied
@@ -582,7 +585,7 @@ class PageView(QGraphicsView):
     # ------------------------------------------------------------ text editing
 
     @property
-    def text_overlay(self) -> TextOverlay | None:
+    def text_overlay(self) -> TextOverlay | ParagraphOverlay | None:
         return self._text_overlay
 
     def start_text_edit(self, obj: PageObject, line: Line,
@@ -595,6 +598,20 @@ class PageView(QGraphicsView):
         self._text_overlay = overlay
         for item in self._selection_items:
             item.setVisible(False)  # the editor shows what is being edited
+        self.ensureVisible(overlay.mapRectToScene(overlay.childrenBoundingRect()), 40, 40)
+        overlay.focus()
+        return overlay
+
+    def start_paragraph_edit(self, obj: PageObject, para: Paragraph,
+                             cursor: int | None = None) -> ParagraphOverlay:
+        self.finish_text_edit()
+        self._set_hover(None)
+        page = self._session.doc[obj.page]
+        overlay = ParagraphOverlay(para, page, self._items[obj.page], cursor)
+        overlay.show_info = self.show_edit_info
+        self._text_overlay = overlay
+        for item in self._selection_items:
+            item.setVisible(False)
         self.ensureVisible(overlay.mapRectToScene(overlay.childrenBoundingRect()), 40, 40)
         overlay.focus()
         return overlay
@@ -760,7 +777,11 @@ class PageView(QGraphicsView):
             obj = found[1][0]
             self.set_selection([obj])
             hit = self.page_at(pos)
-            self.textEditRequested.emit(obj, self.unrotated_point(hit[0], hit[1]))
+            point = self.unrotated_point(hit[0], hit[1])
+            if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                self.paragraphEditRequested.emit(obj, point)
+            else:
+                self.textEditRequested.emit(obj, point)
             event.accept()
             return
         self.mousePressEvent(event)

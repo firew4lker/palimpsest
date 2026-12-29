@@ -13,6 +13,14 @@ from pdfeditor.core import placement
 from pdfeditor.core.objects import Kind
 
 
+@pytest.fixture(autouse=True)
+def clean_clipboard(qapp):
+    """Qt's offscreen clipboard crashes at exit if it still holds our data."""
+    yield
+    QApplication.clipboard().clear()
+    qapp.processEvents()
+
+
 @pytest.fixture
 def open_win(window, pdfs, tmp_path, qapp):
     def opener(name):

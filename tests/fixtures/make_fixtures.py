@@ -385,6 +385,82 @@ def text_custom_encoding(path: Path) -> None:
     _raw_page_pdf(path, content, {"FC": custom})
 
 
+PARA_LEFT = ("Paragraph editing lets you change a whole block of text at once. The "
+             "words are wrapped again to the same width, so the paragraph keeps its "
+             "shape. This one has an important bold word in it.")
+PARA_JUSTIFIED = ("Justified text stretches the spaces between words so that every line "
+                  "but the last ends at the right margin. The first line of this one is "
+                  "indented, like in a book, and the font is Times.")
+PARA_CENTERED = "A short centred paragraph that spans more than one line of text here."
+PARA_SPLIT = ("The first paragraph ends with a short line.",
+              "The second paragraph follows with the same line pitch and no gap at all, "
+              "so only the short line tells them apart.")
+PARA_WIDTH = 300.0
+PARA_HEADING = "Paragraphs"
+
+
+def _wrap(text: str, font: pymupdf.Font, size: float, width: float,
+          first_indent: float = 0.0) -> list[str]:
+    lines, current = [], ""
+    for word in text.split():
+        trial = f"{current} {word}" if current else word
+        room = width - (first_indent if not lines else 0)
+        if current and font.text_length(trial, size) > room:
+            lines.append(current)
+            current = word
+        else:
+            current = trial
+    return lines + [current]
+
+
+def _pdf_str(text: str) -> str:
+    return "(" + text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") + ")"
+
+
+def paragraphs(path: Path) -> None:
+    """Wrapped paragraphs: left-aligned with a bold word (Helvetica 11/14), justified
+    with a first-line indent (Times 11/13.5), centred (Helvetica 10/13), and two
+    paragraphs with no gap between them, under a heading."""
+    helv, times = pymupdf.Font("helv"), pymupdf.Font("tiro")
+    out = [f"BT /FB 18 Tf 72 790 Td {_pdf_str(PARA_HEADING)} Tj ET"]
+    # Left-aligned; the word "important" in bold.
+    y = 760.0
+    for line in _wrap(PARA_LEFT, helv, 11, PARA_WIDTH):
+        if "important" in line:
+            a, b = line.split("important", 1)
+            out.append(f"BT /FH 11 Tf 72 {y} Td {_pdf_str(a)} Tj /FB 11 Tf (important) Tj "
+                       f"/FH 11 Tf {_pdf_str(b)} Tj ET")
+        else:
+            out.append(f"BT /FH 11 Tf 72 {y} Td {_pdf_str(line)} Tj ET")
+        y -= 14
+    # Justified, first line indented by 18 pt.
+    y = 640.0
+    lines = _wrap(PARA_JUSTIFIED, times, 11, PARA_WIDTH, first_indent=18)
+    for i, line in enumerate(lines):
+        x = 72 + (18 if i == 0 else 0)
+        room = PARA_WIDTH - (18 if i == 0 else 0)
+        tw = 0.0
+        if i + 1 < len(lines) and line.count(" "):
+            tw = (room - times.text_length(line, 11)) / line.count(" ")
+        out.append(f"BT /TR 11 Tf {tw:.4f} Tw {x} {y} Td {_pdf_str(line)} Tj ET")
+        y -= 13.5
+    # Centred.
+    y = 520.0
+    for line in _wrap(PARA_CENTERED, helv, 10, 200):
+        x = 72 + (PARA_WIDTH - helv.text_length(line, 10)) / 2
+        out.append(f"BT /FH 10 Tf {x:.4f} {y} Td {_pdf_str(line)} Tj ET")
+        y -= 13
+    # Two paragraphs with the same pitch.
+    y = 440.0
+    for para in PARA_SPLIT:
+        for line in _wrap(para, helv, 11, PARA_WIDTH):
+            out.append(f"BT /FH 11 Tf 72 {y} Td {_pdf_str(line)} Tj ET")
+            y -= 14
+    _raw_page_pdf(path, "\n".join(out).encode("latin-1"),
+                  {"FH": _std_font("Helvetica"), "FB": _std_font("Helvetica-Bold"),
+                   "TR": _std_font("Times-Roman")})
+
+
 FIXTURES = {
     "plain_text": plain_text,
     "subset_font": subset_font,
@@ -405,6 +481,7 @@ FIXTURES = {
     "text_no_unicode": text_no_unicode,
     "text_shared_block": text_shared_block,
     "text_custom_encoding": text_custom_encoding,
+    "paragraphs": paragraphs,
 }
 
 

@@ -7,6 +7,11 @@ background is slightly see-through, so the original text shows faintly beneath.
 
 Enter or clicking elsewhere commits; Escape cancels. A small label above the editor
 tells which font the edit will use and whether the line got longer.
+
+``ParagraphOverlay`` does the same for a whole paragraph, with an editor that wraps
+at the paragraph's width (a QTextEdit in plain-text mode: unlike QPlainTextEdit it
+honours alignment, first-line indent and a fixed line height).
+Enter: new paragraph, Ctrl+Enter: apply.
 """
 
 from __future__ import annotations
@@ -15,12 +20,13 @@ import math
 
 import pymupdf
 from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QKeyEvent
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QKeyEvent, QTextBlockFormat, QTextCursor
 from PySide6.QtWidgets import (
-    QGraphicsItem, QGraphicsObject, QGraphicsProxyWidget, QLabel, QLineEdit,
+    QGraphicsItem, QGraphicsObject, QGraphicsProxyWidget, QLabel, QLineEdit, QTextEdit,
 )
 
 from pdfeditor.core import fonts
+from pdfeditor.core.paragraph import Paragraph, ParagraphPlan
 from pdfeditor.core.text_edit import Line, Plan
 
 EDITOR_BACKGROUND = QColor(255, 255, 255, 215)
@@ -196,3 +202,191 @@ class TextOverlay(QGraphicsObject):
     def finished(self) -> bool:
         return self._done
 
+
+
+# ================================================================ paragraphs
+
+class _ParagraphEdit(QTextEdit):
+    cancelled = Signal()
+    commit = Signal()
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        key = event.key()
+        if key == Qt.Key.Key_Escape:
+            self.cancelled.emit()
+            event.accept()
+            return
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and \
+                event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self.commit.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+
+class ParagraphOverlay(QGraphicsObject):
+    """A multi-line editor over a paragraph: wraps at the paragraph's width, with its
+    alignment, first-line indent and line pitch. Enter starts a new paragraph;
+    Ctrl+Enter or a click elsewhere applies; Escape cancels."""
+
+    committed = Signal(str)
+    cancelled = Signal()
+    textChanged = Signal(str)
+    show_info = True
+
+    def __init__(self, para: Paragraph, page: pymupdf.Page, parent: QGraphicsItem,
+                 cursor: int | None = None) -> None:
+        super().__init__(parent)
+        self.paragraph = para
+        self._done = False
+        self.setZValue(20)
+        line = para.merged
+        to_display = page.rotation_matrix
+        origin = line.origin * to_display
+        tip = (line.origin + line.direction) * to_display
+        self.setPos(origin.x, origin.y)
+        self.setRotation(math.degrees(math.atan2(tip.y - origin.y, tip.x - origin.x)))
+
+        first_style = line.styles[line.glyphs[0].style]
+        self._size = first_style.size
+        self.editor = _ParagraphEdit()
+        self.editor.setAcceptRichText(False)      # pasted text arrives as plain text
+        self.editor.setFrameShape(QTextEdit.Shape.NoFrame)
+        self.editor.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.editor.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.editor.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth)
+        self.editor.document().setDocumentMargin(0)
+        dpi = self.editor.logicalDpiY() or 96
+        font = qt_font(line, line.glyphs[0].style, dpi)
+        font.setWordSpacing(0)          # justified lines' stretching isn't the font's
+        self.editor.setFont(font)
+        color = QColor((first_style.color >> 16) & 255, (first_style.color >> 8) & 255,
+                       first_style.color & 255)
+        self.editor.setStyleSheet(
+            "QTextEdit { border: none; padding: 0px; margin: 0px;"
+            f" background: rgba({EDITOR_BACKGROUND.red()}, {EDITOR_BACKGROUND.green()},"
+            f" {EDITOR_BACKGROUND.blue()}, {EDITOR_BACKGROUND.alpha()});"
+            f" color: {color.name()}; selection-background-color: #9cc3ff; }}")
+        self.editor.setPlainText(para.text)
+        self._format_blocks()
+        text_cursor = self.editor.textCursor()
+        text_cursor.setPosition(len(para.text) if cursor is None
+                                else max(0, min(cursor, len(para.text))))
+        self.editor.setTextCursor(text_cursor)
+
+        self.proxy = QGraphicsProxyWidget(self)
+        self.proxy.setWidget(self.editor)
+        metrics = QFontMetricsF(font)
+        self._left = min(para.starts)
+        # Room for the cursor after the longest line, unless that would move the
+        # right edge that justified, centred or right-aligned lines are set against.
+        room = self._size * 0.6 if para.align.value == "left" else 1.0
+        self._width = para.right - self._left + room
+        self._pitch = para.pitch
+        # The first baseline on the PDF baseline: line height = pitch, text drawn
+        # with the font's ascent below the line top, plus the leading split evenly.
+        leading = max(0.0, self._pitch - metrics.height())
+        self._ascent = metrics.ascent() + leading / 2
+        self.proxy.setPos(self._left, -self._ascent)
+        self._fit_height()
+
+        self.info = QLabel()
+        self.info.setStyleSheet("QLabel { background: #fffbe6; color: #333;"
+                                " border: 1px solid #d0b44c; padding: 0px 2px; }")
+        info_font = QFont(self.info.font())
+        info_font.setPointSizeF(INFO_SIZE * 72 / dpi)
+        self.info.setFont(info_font)
+        self.info_proxy = QGraphicsProxyWidget(self)
+        self.info_proxy.setWidget(self.info)
+        self._place_info()
+
+        self.editor.textChanged.connect(self._on_text_changed)
+        self.editor.commit.connect(self._commit)
+        self.editor.cancelled.connect(self._cancel)
+
+    def _format_blocks(self) -> None:
+        """Alignment, line pitch and first-line indent for every block (paragraph)."""
+        para = self.paragraph
+        align = {"left": Qt.AlignmentFlag.AlignLeft, "right": Qt.AlignmentFlag.AlignRight,
+                 "center": Qt.AlignmentFlag.AlignHCenter,
+                 "justify": Qt.AlignmentFlag.AlignJustify}[para.align.value]
+        fmt = QTextBlockFormat()
+        fmt.setAlignment(align)
+        fmt.setLineHeight(para.pitch, QTextBlockFormat.LineHeightTypes.FixedHeight.value)
+        fmt.setTextIndent(para.indent)
+        cursor = QTextCursor(self.editor.document())
+        cursor.select(QTextCursor.SelectionType.Document)
+        self.editor.document().blockSignals(True)
+        cursor.mergeBlockFormat(fmt)
+        self.editor.document().blockSignals(False)
+        self._block_format = fmt
+
+    # ------------------------------------------------------------- geometry
+
+    def boundingRect(self) -> QRectF:
+        return QRectF()
+
+    def paint(self, painter, option, widget=None) -> None:
+        pass
+
+    def _fit_height(self) -> None:
+        self.editor.setFixedWidth(math.ceil(self._width))
+        layout = self.editor.document().documentLayout()
+        lines = 0
+        block = self.editor.document().begin()
+        while block.isValid():
+            lines += max(1, block.layout().lineCount())
+            block = block.next()
+        height = max(layout.documentSize().height(), lines * self._pitch) + 2
+        self.editor.setFixedHeight(math.ceil(height))
+
+    def _place_info(self) -> None:
+        self.info.adjustSize()
+        self.info_proxy.setPos(self._left, self.proxy.pos().y() - self.info.height() - 1)
+
+    # ---------------------------------------------------------------- state
+
+    @property
+    def text(self) -> str:
+        return self.editor.toPlainText()
+
+    def focus(self) -> None:
+        self.proxy.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.editor.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def show_plan(self, plan: ParagraphPlan | None, problem: str = "") -> None:
+        if problem:
+            message = "⚠ " + problem
+        elif plan is None or not self.show_info:
+            message = ""
+        else:
+            parts = ["⚠ Font substituted: " + ", ".join(plan.substitutes)
+                     if plan.substitutes else "Original font"]
+            if plan.new_lines != plan.old_lines:
+                parts.append(f"{plan.new_lines} lines (was {plan.old_lines})")
+            parts.append("Ctrl+Enter to apply")
+            message = " · ".join(parts)
+        self.info.setText(message)
+        self.info.setVisible(bool(message))
+        self._place_info()
+
+    def _on_text_changed(self) -> None:
+        # New blocks (Enter) take the format of the block they were split from.
+        self._fit_height()
+        self.textChanged.emit(self.text)
+
+    def _commit(self) -> None:
+        if self._done:
+            return
+        self._done = True
+        self.committed.emit(self.text)
+
+    def _cancel(self) -> None:
+        if self._done:
+            return
+        self._done = True
+        self.cancelled.emit()
+
+    @property
+    def finished(self) -> bool:
+        return self._done
