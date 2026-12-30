@@ -512,6 +512,37 @@ BT /FWm 12 Tf 72 570 Td ({STYLE_LINES[5]}) Tj ET
     _append_raw_content(data, stream, path)
 
 
+LAYER_TEXT = "Overlapping text line"
+
+
+def _square_png(rgb, alpha=None, size=40) -> bytes:
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, size, size), alpha is not None)
+    pix.set_rect(pix.irect, (*rgb, alpha) if alpha is not None else rgb)
+    return pix.tobytes("png")
+
+
+def layers(path: Path) -> None:
+    """Overlapping objects for stacking order, opacity and resize.
+
+    Page 1 (400 × 300): a full-page background, a green box (60, 60, 200, 160), a text
+    line over it, a red image apart at (300, 200, 360, 260) and a half-transparent blue
+    image (with an SMask) at (20, 220, 80, 280). Page 2: the same red image on a page
+    rotated by 90°."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=400, height=300)
+    page.draw_rect((0, 0, 400, 300), color=None, fill=(0.9, 0.95, 1))
+    page.draw_rect((60, 60, 200, 160), color=None, fill=(0.1, 0.6, 0.1))
+    page.insert_text((70, 120), LAYER_TEXT, fontsize=16)
+    page.insert_image((300, 200, 360, 260), stream=_square_png((220, 30, 30)))
+    page.insert_image((20, 220, 80, 280), stream=_square_png((30, 60, 220), alpha=128))
+    rotated = doc.new_page(width=400, height=300)
+    rotated.insert_text((40, 40), "Rotated page", fontsize=12)
+    rotated.insert_image((100, 100, 160, 160), stream=_square_png((220, 30, 30)))
+    rotated.set_rotation(90)
+    doc.save(path)
+    doc.close()
+
+
 FIXTURES = {
     "plain_text": plain_text,
     "subset_font": subset_font,
@@ -534,6 +565,7 @@ FIXTURES = {
     "text_custom_encoding": text_custom_encoding,
     "paragraphs": paragraphs,
     "text_styles": text_styles,
+    "layers": layers,
 }
 
 

@@ -47,7 +47,8 @@ a = Analysis(
 # the whole KDE Frameworks) and image formats the editor never reads.
 KEEP_PLUGINS = {
     "platforms": {"libqxcb.so", "libqwayland.so", "libqoffscreen.so", "libqminimal.so"},
-    "imageformats": {"libqsvg.so", "libqjpeg.so", "libqgif.so", "libqico.so"},
+    "imageformats": {"libqsvg.so", "libqjpeg.so", "libqgif.so", "libqico.so",
+                     "libqwebp.so"},   # (WebP images to insert: MuPDF lacks it)
     "iconengines": {"libqsvgicon.so"},
     "platforminputcontexts": {"libcomposeplatforminputcontextplugin.so",
                               "libibusplatforminputcontextplugin.so"},

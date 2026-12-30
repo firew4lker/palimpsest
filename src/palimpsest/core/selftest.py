@@ -1,7 +1,7 @@
 """``palimpsest --self-test``: check that a build (e.g. the AppImage) works end to end.
 
 Creates a small PDF, then opens it, edits text in the original and in a fallback font,
-deletes an image and a page, saves, and reads the result back. Prints one line per check;
+formats it, inserts, resizes, fades and reorders an image, deletes an image and a page, saves, and reads the result back. Prints one line per check;
 returns 0 if all pass. Uses no Qt, so it shows what the PDF/font stack can do on its own.
 """
 
@@ -76,6 +76,24 @@ def run(folder: Path | None = None, out: Callable[[str], None] = print) -> int:
         assert again[0].bold and again[0].underline and not again[-1].bold, again
         return ", ".join(plan.notes) or "bold"
 
+    def image_tools():
+        from palimpsest.core import placement
+        s = state["s"]
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 32, 16), False)
+        pix.set_rect(pix.irect, (40, 120, 200))
+        jpeg = pix.tobytes("jpeg")
+        [image] = placement.insert_image(s, 0, jpeg, (110, 95))     # over the text
+        assert s.doc.xref_stream_raw(image.xref) == jpeg
+        x0, y0, x1, y1 = image.display_bbox
+        [image] = placement.resize_objects(s, [image], (x0, y0, x1 + 24, y1 + 12))
+        [image] = placement.set_opacity(s, [image], 0.5)
+        [image] = placement.arrange(s, [image], placement.Arrange.BACK)
+        assert placement.opacity_of(s, [image]) == 0.5
+        for _ in range(4):
+            s.undo()
+        assert len(s.doc[0].get_images()) == 1
+        return "insert, resize, opacity, send to back"
+
     def delete_image():
         s = state["s"]
         image = objects.image_objects(s, 0)[0]
@@ -97,7 +115,7 @@ def run(folder: Path | None = None, out: Callable[[str], None] = print) -> int:
 
     for name, step in [("open", open_doc), ("edit text, same font", edit_same_font),
                        ("edit text, fallback font", edit_fallback),
-                       ("format text", format_text),
+                       ("format text", format_text), ("image tools", image_tools),
                        ("delete image", delete_image), ("delete page", delete_page),
                        ("save and reopen", save_and_reopen)]:
         check(name, step)

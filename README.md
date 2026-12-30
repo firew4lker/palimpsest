@@ -11,6 +11,7 @@ everything else exactly as it was.
 - Edit text in place, a line or a whole paragraph (re-wrapped, alignment and styles kept)
 - Format selected text: bold, italic, font, size, colour, underline, strikethrough
 - Select, delete, move, cut, copy and paste text, images and shapes
+- Insert images; resize them, change their opacity and bring them forward or back
 - Delete, rotate, reorder, insert and extract pages
 - Detect and remove watermarks, with a review before anything is removed
 - Undo for everything; safe saving that keeps encryption

@@ -45,17 +45,18 @@ on an existing page, instead of making a new one**.
 6. [Deleting objects](#deleting-objects)
 7. [Moving objects](#moving-objects)
 8. [Cut, copy and paste](#cut-copy-and-paste)
-9. [Editing text](#editing-text)
-10. [Editing paragraphs](#editing-paragraphs)
-11. [Formatting text](#formatting-text)
-12. [Removing watermarks](#removing-watermarks)
-13. [Undo, saving and encrypted files](#undo-saving-and-encrypted-files)
-14. [Preferences](#preferences)
-15. [Keyboard shortcuts](#keyboard-shortcuts)
-16. [Command line](#command-line)
-17. [Troubleshooting](#troubleshooting)
-18. [Limitations](#limitations)
-19. [License](#license)
+9. [Images: insert, resize, opacity, order](#images-insert-resize-opacity-order)
+10. [Editing text](#editing-text)
+11. [Editing paragraphs](#editing-paragraphs)
+12. [Formatting text](#formatting-text)
+13. [Removing watermarks](#removing-watermarks)
+14. [Undo, saving and encrypted files](#undo-saving-and-encrypted-files)
+15. [Preferences](#preferences)
+16. [Keyboard shortcuts](#keyboard-shortcuts)
+17. [Command line](#command-line)
+18. [Troubleshooting](#troubleshooting)
+19. [Limitations](#limitations)
+20. [License](#license)
 
 ## Installing
 
@@ -230,6 +231,49 @@ Edit ▸ Cut (Ctrl+X), Copy (Ctrl+C) and Paste (Ctrl+V), also in the right-click
   picture from a browser) and it is added to the page.
 
 Copy and cut work on objects from one page at a time.
+
+## Images: insert, resize, opacity, order
+
+**Insert an image** with Edit ▸ **Insert Image…** (also in the right-click menu, which
+puts it where you clicked), or drag image files from your file manager onto the page.
+PNG, JPEG, TIFF, BMP and GIF go in as they are; other formats Qt can read, such as WebP,
+are converted to PNG. JPEG photos are embedded without re-compressing, transparent PNGs
+stay transparent, and the same picture inserted twice is stored once. The image comes in
+at 96 dpi (shrunk to fit 90% of the page if it is bigger) and is selected, ready to
+move.
+
+**Resize** a selected image with the eight handles around it:
+
+- drag a corner to scale it, keeping its proportions; hold **Shift** to stretch freely;
+- drag an edge to make it wider or taller;
+- hold **Alt** to resize about the centre;
+- **Esc** cancels; the status bar shows the size while you drag.
+
+Format ▸ **Image Size…** sets an exact width and height in pt, mm or inches, with the
+proportions locked unless you untick the box. Resizing only changes how the image is
+drawn, never its pixels, so shrinking and enlarging again loses nothing.
+
+**Opacity:** Format ▸ **Opacity…** (also in the right-click menu) sets how opaque the
+selection is, from 100% (as it is) to 0% (invisible). The page shows the result while
+you move the slider. It works on text and shapes too. Several selected objects fade as
+one, so where they overlap each other they don't show through. Transparency an image
+already has is kept: 50% makes a half-transparent image half as visible again. Setting
+100% gives back exactly what was there.
+
+**Stacking order:** the **Arrange** menu (also in the right-click menu) moves the
+selection above or below other things on the page:
+
+| Command | Shortcut | |
+|---|---|---|
+| Bring to Front | Ctrl+Shift+] | above everything it overlaps |
+| Bring Forward | Ctrl+] | one step up: above the next object that overlaps it |
+| Send Backward | Ctrl+[ | one step down |
+| Send to Back | Ctrl+Shift+[ | below everything, even a full-page background |
+
+Each step changes what you see, because only objects that overlap the selection count.
+Commands that would change nothing are greyed out. Text keeps its reading order, so
+copying or searching it works as before. Annotations (stamps, form fields, comments) are
+always drawn above the page, so nothing can be brought above them.
 
 ## Editing text
 
@@ -412,7 +456,11 @@ work inside the text editors too.
 | **Moving objects** | |
 | Move by 5 pt / 0.5 pt | Arrow keys / Shift+arrow keys |
 | Keep a drag straight | Shift while dragging |
-| Cancel a drag or move | Esc |
+| Cancel a drag, move or resize | Esc |
+| Resize freely / about the centre | Shift / Alt while dragging a handle |
+| **Arrange** | |
+| Bring to Front / Bring Forward | Ctrl+Shift+] / Ctrl+] |
+| Send Backward / Send to Back | Ctrl+[ / Ctrl+Shift+[ |
 | **Pages** (thumbnail panel) | |
 | Delete Pages | Del |
 | Rotate Left / Right | Ctrl+Left / Ctrl+Right |
@@ -442,7 +490,8 @@ palimpsest --self-test    check that the installation works, without opening a w
 ```
 
 The self-test creates a small PDF, edits its text in the original font and in a fallback
-font, makes part of it bold and underlined, deletes an image and a page, saves, reopens it and checks the result. It prints one
+font, makes part of it bold and underlined, inserts an image and resizes, fades and
+reorders it, deletes an image and a page, saves, reopens it and checks the result. It prints one
 line per step and ends with `self-test passed` (exit code 0) or the step that failed.
 
 ## Troubleshooting
@@ -495,15 +544,18 @@ Paragraphs:
 Objects and watermarks:
 
 - Copy and cut take objects from one page at a time.
-- While dragging, the moved objects are drawn above everything else; their real stacking
-  order shows after the drop.
+- While dragging or resizing, the objects are drawn above everything else; their real
+  stacking order shows after the drop.
+- Resize handles appear on a single selected image; other objects can't be resized yet,
+  and images can't be rotated.
 - After a watermark layer is removed, the empty layer stays listed in the document's layer
   list.
 - Watermarks inside the pixels of a scanned image can't be removed.
 
 Files you edit with Palimpsest may contain a few private entries (named `PDFEditor…`, from
 the app's first name) that help later edits: which font stands in for which, where moved
-objects came from, and how wide a re-wrapped paragraph is. Other PDF software ignores
+objects came from and what opacity they were given, and how wide a re-wrapped paragraph
+is. Other PDF software ignores
 them.
 
 ## License

@@ -55,6 +55,24 @@ def set_page_ops(page: pymupdf.Page, ops: list) -> None:
     doc.update_stream(xref, pikepdf.unparse_content_stream(ops))
     page.set_contents(xref)
     page.clean_contents(sanitize=True)
+    # MuPDF's clean-up leaves an empty "q Q" at the end each time: drop empty pairs.
+    contents = page.get_contents()
+    if len(contents) == 1:
+        cleaned = page_ops(page)
+        kept = _without_empty_groups(cleaned)
+        if len(kept) != len(cleaned):
+            doc.update_stream(contents[0], pikepdf.unparse_content_stream(kept))
+
+
+def _without_empty_groups(ops: list) -> list:
+    """``ops`` without ``q Q`` pairs that enclose nothing."""
+    out: list = []
+    for item in ops:
+        if operator(item) == "Q" and out and operator(out[-1]) == "q":
+            out.pop()
+            continue
+        out.append(item)
+    return out
 
 
 def marked_blocks(ops: list) -> list[MarkedBlock]:

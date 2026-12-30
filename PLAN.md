@@ -131,7 +131,8 @@ PDF Editor/                     # the repository folder
 │   │   │                      # installed faces (bold/italic variants)
 │   │   ├── formatting.py      # per-character formats, deriving styled variants
 │   │   ├── watermarks.py      # watermark detectors, removal, previews
-│   │   ├── placement.py       # move / cut / copy / paste objects, move previews
+│   │   ├── placement.py       # move / resize / cut / copy / paste objects, insert
+│   │   │                      # images, opacity, stacking order, previews
 │   │   ├── content_stream.py  # pikepdf operator editing: marked content, Do,
 │   │   │                      # drawing-order insertion points
 │   │   └── selftest.py        # end-to-end check of a build (--self-test)
@@ -145,7 +146,8 @@ PDF Editor/                     # the repository folder
 │       ├── shortcuts.py       # shortcut overrides, conflicts, shortcuts dialog
 │       ├── errors.py          # log file, error dialog, crash detection
 │       ├── notice.py          # notice bar above the page (signed documents)
-│       └── dialogs/           # watermarks.py (review dialog)
+│       └── dialogs/           # watermarks.py (review dialog), image.py (Image Size,
+│                              # Opacity)
 ├── packaging/                 # .desktop, AppStream metadata, PyInstaller spec,
 │                              # build_appimage.sh
 └── tests/
@@ -407,8 +409,11 @@ still be edited, deleted and moved again, at full quality.
 1. On a temporary full copy of the page, everything except the targets is filtered out
    (the glyph/image/path tests of §4.3 inverted, shadings dropped, clip paths kept).
 2. The targets are deleted from the real page (§4.3).
-3. The copy's content and resources become a Form XObject. Its `/BBox` is the visible
-   page box; its `/Matrix` is `ctm · Translate(dx, dy) · ctm⁻¹`, where `ctm` is MuPDF's
+3. The copy's content and resources become a Form XObject. Its `/BBox` reaches far
+   around the page (±14400 pt, `FORM_REACH`): a form clips what it draws to its BBox,
+   and with the page box, the part of an object that was off the page when it was
+   placed stayed cut off after moving it back (found in Phase 9; older forms are widened
+   whenever their page is changed again). Its `/Matrix` is `ctm · Translate(dx, dy) · ctm⁻¹`, where `ctm` is MuPDF's
    page transform (`pdf_page_transform`). That transform handles rotation and crop-box
    offsets, which `page.transformation_matrix` gets wrong on rotated, cropped pages.
 4. **Stacking order:** a dry run counts the drawing events (glyphs, images, paths,
@@ -444,10 +449,40 @@ still be edited, deleted and moved again, at full quality.
   - It is always kept on the page.
 - An image from another application is pasted at 96 dpi, fitted to 90% of the page.
 
+**Images, resizing, opacity, stacking order (Phase 9):**
+- **Insert Image** (`placement.insert_image`, shared with pasting an image):
+  `page.insert_image` with the file's bytes, so JPEG stays DCT data byte for byte, PNG
+  alpha becomes an `/SMask` and MuPDF reuses the image object for the same data. What
+  MuPDF can't read (WebP…) the UI converts to PNG with Qt first. Dropped image files are
+  inserted at the drop point, 16 pt apart.
+- **Transform:** `transform_objects(session, targets, matrix)` is the move with any
+  displayed-coordinate matrix: `_place` uses `src_ctm · M · dst_ctm⁻¹`, `_relocate`
+  multiplies our form's `/Matrix` by `ctm · M · ctm⁻¹`. `move_objects` is a translation,
+  `resize_objects` maps the old box onto the new one (`resize_matrix`). The image data is
+  never touched.
+- **Opacity:** our form becomes a transparency group (`/Group /S /Transparency`) drawn
+  under an ExtGState with `/ca` and `/CA`. Group compositing makes several objects fade as
+  one and multiplies with transparency already inside. The value is kept in the form's
+  `/PDFEditorPlaced` info; at 100% the group and ExtGState go again, which gives back the
+  page exactly. `opacity_preview` applies the same to a one-page copy for the dialog's
+  live preview.
+- **Arrange:** the objects are put into one of our forms (an identity move if they aren't
+  in one yet), so they draw as one contiguous run of drawing events. Its invocation
+  (`q <state> /PEdN Do Q`) is cut out of the page content and inserted again with
+  `drawing_insertion_point` after another count of events. MuPDF's event list (content
+  filter dry run) is matched against the objects overlapping the selection: Forward goes
+  just past the last event of the next overlapping object, Backward just before the
+  first event of the previous one, Front/Back to the end/start. `arrange_options` says
+  which moves would change anything (greyed-out menu entries).
+- `content_stream.set_page_ops` drops the empty `q Q` that MuPDF's content clean-up
+  appended on every call (they had been piling up since Phase 3).
+
 **Known limitations:**
 - Copy and cut take objects from one page at a time.
-- During a drag, the moved objects are drawn above everything; their real depth shows
-  after the drop.
+- During a drag or resize, the objects are drawn above everything; their real depth
+  shows after the drop.
+- Handles resize a single image; other objects and rotation aren't offered yet (the
+  matrix would allow both).
 
 ### 4.8 Preferences, shortcuts, error reporting, packaging
 **Preferences** (`ui/preferences.py`, Edit ▸ Preferences…, Ctrl+,): one `Preferences`
@@ -655,7 +690,7 @@ characters, so a formatted word may use an installed font instead; underlines dr
 other way than a bar (a dashed stroke) aren't recognised; the editors show the text in a
 similar installed font, so spacing there is approximate.
 
-### Phase 9 — Images: import, resize, stacking order, transparency (G11)
+### Phase 9 — Images: import, resize, stacking order, transparency (G11) ✔ done
 Insert an image from a file, then move it, resize it, put it above or below other
 objects and give it a transparency from 0 to 100%. Resize, order and transparency also
 work on images already in the document. Groundwork that exists:
@@ -718,10 +753,33 @@ Acceptance criteria:
   selection keeps its reading order (extracted text unchanged).
 - Saved files pass `qpdf --check`. Every step is one undo step.
 
+- ✅ Done as planned, see §4.7 "Images, resizing, opacity, stacking order". Differences:
+  opacity and arrange work on any selection (text and shapes too), not only images; the
+  Insert Image entry has no default shortcut. Image Size remembers its unit.
+- Found after the first build: an image moved partly off the page and then copied, or
+  moved alone after being moved together with something else, was cut off at the old
+  page edge (the new form's BBox was the page box). Fixed with a far-reaching BBox;
+  forms made before are repaired on the next change to their page. A fuzz run of 60
+  random sequences (moves alone and together, resizes, opacity, arrange, copy and paste,
+  undo) found 23 such cuts before the fix and none after.
+- ✅ 463 tests pass (`test_images.py`, `test_images_ui.py` and a `layers` fixture:
+  overlapping background, box, text, a plain and a half-transparent image, a rotated
+  page). JPEG data is byte-identical in the PDF; an invisible PNG leaves the page
+  unchanged; big images fit 90% of the page; one image inserted twice is stored once.
+  Resizing and resizing back renders pixel-identically with the image object untouched,
+  also on a rotated page, and repeated moves and resizes keep a single form. 50% blends
+  with the background, 0% hides, 100% restores the page exactly; an SMask image fades
+  further. Send to Back hides the image under the full-page background; Bring Forward
+  steps above the background, then the box, then the text; extracted text is unchanged
+  and opacity survives reordering. The opacity preview equals the result. UI: menu,
+  right-click and dropped files insert where expected; WebP is converted; handle drags
+  keep proportions, Esc cancels; the Image Size and Opacity dialogs; arrange shortcuts
+  and greyed-out entries. Saved files pass `qpdf --check`; the self-test has an image
+  step.
+
 Limits: annotations (stamps, fields, comments) are always drawn above page content, so
-nothing goes above them; objects inside a form that isn't one of ours move only within
-it, unless the form is first taken apart; rotating images is out of scope for this phase
-(the matrix would allow it later).
+nothing goes above them; rotating images is out of scope for this phase (the matrix
+would allow it later); the drag preview shows the objects on top.
 
 ## 6. Testing strategy
 - **Unit tests** on `core/` against generated fixtures, with no GUI.

@@ -6,7 +6,10 @@ from collections.abc import Callable
 from pathlib import Path
 
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QMimeData, QSettings, Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QDragEnterEvent, QDropEvent, QIcon, QKeySequence
+from PySide6.QtGui import (
+    QAction, QActionGroup, QCloseEvent, QDragEnterEvent, QDropEvent, QIcon, QImage,
+    QImageReader, QKeySequence, QPixmap,
+)
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QDialog, QFileDialog, QInputDialog, QLabel, QLineEdit,
     QMainWindow, QMessageBox, QProgressDialog, QSpinBox, QSplitter, QStackedWidget,
@@ -19,6 +22,7 @@ from palimpsest.core.objects import Kind, ObjectError, PageObject
 from palimpsest.core.pages import PageError
 from palimpsest.core.session import DocumentError, DocumentSession, PasswordRequired, SaveError
 from palimpsest.ui.page_view import FitMode, PageView
+from palimpsest.ui.dialogs.image import ImageSizeDialog, OpacityDialog
 from palimpsest.ui.dialogs.watermarks import WatermarkDialog
 from palimpsest.ui import errors
 from palimpsest.ui.preferences import MB, Preferences, PreferencesDialog
@@ -33,6 +37,20 @@ ZOOM_PRESETS = [50, 75, 100, 125, 150, 200, 300, 400]
 FIT_WIDTH_TEXT = "Fit Width"
 FIT_PAGE_TEXT = "Fit Page"
 PDF_FILTER = "PDF documents (*.pdf);;All files (*)"
+# What MuPDF reads directly; anything else Qt reads (WebP, …) is converted to PNG.
+MUPDF_IMAGES = {"png", "jpg", "jpeg", "tif", "tiff", "bmp", "gif", "jp2", "jpx", "pnm",
+                "pbm", "pgm", "ppm", "pam", "jxr", "psd"}
+DROP_STEP = 16.0        # points between images dropped together
+
+
+def image_suffixes() -> set[str]:
+    return MUPDF_IMAGES | {bytes(f).decode().lower()
+                           for f in QImageReader.supportedImageFormats()} - {"pdf", "svg"}
+
+
+def image_filter() -> str:
+    patterns = " ".join(f"*.{s}" for s in sorted(image_suffixes()))
+    return f"Images ({patterns});;All files (*)"
 
 
 def pdf_paths_from_mime(mime: QMimeData) -> list[Path]:
@@ -41,6 +59,33 @@ def pdf_paths_from_mime(mime: QMimeData) -> list[Path]:
         return []
     return [Path(url.toLocalFile()) for url in mime.urls()
             if url.isLocalFile() and url.toLocalFile().lower().endswith(".pdf")]
+
+
+def image_paths_from_mime(mime: QMimeData) -> list[Path]:
+    """Local image files in a drag-and-drop payload."""
+    if not mime.hasUrls():
+        return []
+    suffixes = image_suffixes()
+    return [Path(url.toLocalFile()) for url in mime.urls() if url.isLocalFile()
+            and Path(url.toLocalFile()).suffix.lower().lstrip(".") in suffixes]
+
+
+def readable_image(data: bytes) -> bytes | None:
+    """``data`` if MuPDF can read it, else the image converted to PNG by Qt (WebP and
+    other formats MuPDF lacks); None if neither can."""
+    import pymupdf
+    try:
+        pymupdf.Pixmap(data)
+        return data
+    except Exception:  # noqa: BLE001 - any decoding failure
+        pass
+    image = QImage.fromData(data)
+    if image.isNull():
+        return None
+    buffer = QBuffer()
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    image.save(buffer, "PNG")
+    return bytes(buffer.data().data())
 
 
 class MainWindow(QMainWindow):
@@ -184,6 +229,30 @@ class MainWindow(QMainWindow):
             self.page_view, "&Copy", self.copy_selection, SK.Copy, "edit-copy")
         self.paste_action = self._local_action(
             self.page_view, "&Paste", lambda: self.paste(), SK.Paste, "edit-paste")
+        self.insert_image_action = self._local_action(
+            self.page_view, "Insert &Image…", lambda: self.insert_image(), None,
+            "insert-image")
+        # Objects: size, opacity, stacking order.
+        self.image_size_action = self._local_action(
+            self.page_view, "Image &Size…", self.image_size, None)
+        self.opacity_action = self._local_action(
+            self.page_view, "&Opacity…", self.change_opacity, None)
+        self.arrange_actions = {
+            placement.Arrange.FRONT: self._local_action(
+                self.page_view, "Bring to &Front", lambda: self.arrange("front"),
+                "Ctrl+Shift+]", "go-top"),
+            placement.Arrange.FORWARD: self._local_action(
+                self.page_view, "Bring &Forward", lambda: self.arrange("forward"),
+                "Ctrl+]", "go-up"),
+            placement.Arrange.BACKWARD: self._local_action(
+                self.page_view, "Send &Backward", lambda: self.arrange("backward"),
+                "Ctrl+[", "go-down"),
+            placement.Arrange.BACK: self._local_action(
+                self.page_view, "Send to Bac&k", lambda: self.arrange("back"),
+                "Ctrl+Shift+[", "go-bottom"),
+        }
+        (self.bring_to_front_action, self.bring_forward_action, self.send_backward_action,
+         self.send_to_back_action) = self.arrange_actions.values()
         self._clipboard_fragment: placement.Fragment | None = None
         self._signed_save_confirmed = False   # asked once per opened signed document
         self.fit_actions: dict[text_edit.Fit, QAction] = {}
@@ -276,6 +345,9 @@ class MainWindow(QMainWindow):
         ]
         self.selection_actions = [self.delete_selection_action, self.delete_everywhere_action,
                                   self.deselect_action, self.cut_action, self.copy_action]
+        # Enabled by _update_object_actions (they depend on what is selected).
+        self.object_actions = [self.image_size_action, self.opacity_action,
+                               *self.arrange_actions.values()]
 
     def _build_menus(self) -> None:
         bar = self.menuBar()
@@ -297,6 +369,7 @@ class MainWindow(QMainWindow):
         edit_menu.addAction(self.cut_action)
         edit_menu.addAction(self.copy_action)
         edit_menu.addAction(self.paste_action)
+        edit_menu.addAction(self.insert_image_action)
         edit_menu.addSeparator()
         edit_menu.addAction(self.edit_text_action)
         edit_menu.addAction(self.edit_paragraph_action)
@@ -318,6 +391,14 @@ class MainWindow(QMainWindow):
             if action is self.text_color_action:
                 format_menu.addSeparator()
             format_menu.addAction(action)
+        format_menu.addSeparator()
+        format_menu.addAction(self.image_size_action)
+        format_menu.addAction(self.opacity_action)
+
+        self.arrange_menu = bar.addMenu("&Arrange")
+        for action in self.arrange_actions.values():
+            self.arrange_menu.addAction(action)
+        self.arrange_menu.aboutToShow.connect(self._update_arrange_actions)
 
         pages_menu = bar.addMenu("&Pages")
         for group in ((self.delete_pages_action,),
@@ -359,9 +440,12 @@ class MainWindow(QMainWindow):
         # Right-click menu on the page.
         self.page_view.set_context_actions([
             self.edit_text_action, self.edit_paragraph_action, None,
-            self.cut_action, self.copy_action, self.paste_action, None,
+            self.cut_action, self.copy_action, self.paste_action,
+            self.insert_image_action, None,
+            self.image_size_action, self.opacity_action, self.arrange_menu, None,
             self.delete_selection_action, self.delete_everywhere_action, None,
             self.select_all_action])
+        self.page_view.before_context_menu = self._update_arrange_actions
 
         self._rebuild_recent_menu()
 
@@ -447,6 +531,9 @@ class MainWindow(QMainWindow):
         self.page_view.textEditRequested.connect(self.edit_text)
         self.page_view.paragraphEditRequested.connect(self.edit_paragraph)
         self.page_view.moveRequested.connect(self.move_objects)
+        self.page_view.resizeRequested.connect(self.resize_objects)
+        self.page_view.resizing.connect(
+            lambda w, h: self.statusBar().showMessage(f"Size: {_size_text(w, h)}"))
         self.page_view.overlayClicked.connect(self._explain_overlay)
         self.page_view.movePendingChanged.connect(lambda _pending: self._update_ui())
         self.page_view.moveFailed.connect(lambda msg: self._show_error("Can't move", msg))
@@ -886,6 +973,176 @@ class MainWindow(QMainWindow):
             f"{self._session.undo_label} by {dx:+.1f}, {dy:+.1f} pt", 3000)
         return True
 
+    # ------------------------------------------------- images, size, opacity, order
+
+    def insert_image(self, path: str | Path | None = None, at=None,
+                     index: int | None = None) -> bool:
+        """Insert an image file: on the right-clicked point, ``at`` (a displayed point on
+        page ``index``), or the middle of the current page. Asks for the file if not
+        given. The image is selected afterwards."""
+        if self._session is None:
+            return False
+        self.commit_text_edit()
+        self.page_view.commit_pending_move()
+        if path is None:
+            path = self._ask_image_path()
+            if path is None:
+                return False
+        point = self.page_view.context_point
+        if index is None:
+            index = self.page_view.current_page
+            if at is None and point is not None:
+                index, at = point[0], (point[1].x(), point[1].y())
+        try:
+            data = Path(path).read_bytes()
+        except OSError as exc:
+            self._show_error("Can't insert image", f"{Path(path).name} could not be "
+                             f"read: {exc.strerror or exc}")
+            return False
+        data = readable_image(data)
+        try:
+            if data is None:
+                raise ObjectError(f"{Path(path).name} isn't an image Palimpsest can read.")
+            inserted = placement.insert_image(self._session, index, data, at)
+        except ObjectError as exc:
+            self._show_error("Can't insert image", str(exc))
+            return False
+        self._after_edit(None)
+        self.page_view.set_selection(inserted)
+        if inserted:
+            box = inserted[0].display_bbox
+            self.statusBar().showMessage(
+                f"Inserted {Path(path).name}: {_size_text(box[2] - box[0], box[3] - box[1])}",
+                4000)
+        return True
+
+    def _insert_dropped_images(self, paths: list[Path], pos) -> None:
+        """Images dropped on the window: on the page under the drop point."""
+        view_pos = self.page_view.viewport().mapFrom(self, pos)
+        hit = self.page_view.page_at(view_pos)
+        index = hit[0] if hit else self.page_view.current_page
+        at = (hit[1].x(), hit[1].y()) if hit else None
+        for k, path in enumerate(paths):
+            here = (at[0] + k * DROP_STEP, at[1] + k * DROP_STEP) if at else None
+            if not self.insert_image(path, here, index):
+                break
+
+    def resize_objects(self, targets: list, box) -> bool:
+        """Resize objects to fill ``box`` (displayed coordinates) and select them."""
+        if self._session is None or not targets:
+            return False
+        try:
+            resized = placement.resize_objects(self._session, targets, box)
+        except ObjectError as exc:
+            self._show_error("Can't resize", str(exc))
+            self.page_view.reload(None)
+            return False
+        self._after_edit(None)
+        self.page_view.set_selection(resized)
+        self.statusBar().showMessage(
+            f"{self._session.undo_label} to {_size_text(box[2] - box[0], box[3] - box[1])}",
+            4000)
+        return True
+
+    def image_size(self) -> bool:
+        """Format ▸ Image Size: type the selected image's width and height."""
+        obj = self.page_view.resizable
+        if self._session is None or obj is None:
+            return False
+        self.page_view.commit_pending_move()
+        obj = self.page_view.resizable
+        if obj is None:
+            return False
+        x0, y0, x1, y1 = obj.display_bbox
+        size = self._ask_image_size(x1 - x0, y1 - y0)
+        if size is None:
+            return False
+        width, height = size
+        if abs(width - (x1 - x0)) < 1e-3 and abs(height - (y1 - y0)) < 1e-3:
+            return False
+        return self.resize_objects([obj], (x0, y0, x0 + width, y0 + height))
+
+    def change_opacity(self) -> bool:
+        """Format ▸ Opacity: choose the selection's opacity, previewed on the page."""
+        selection = self.page_view.selection
+        if self._session is None or not self._one_page(selection):
+            return False
+        self.page_view.commit_pending_move()
+        selection = self.page_view.selection
+        if not self._one_page(selection):
+            return False
+        index = selection[0].page
+        current = placement.opacity_of(self._session, selection)
+
+        def preview(opacity: float) -> None:
+            try:
+                pix = placement.opacity_preview(self._session, selection, opacity,
+                                                self.page_view.render_scale)
+            except ObjectError:
+                return
+            image = QImage(pix.samples, pix.width, pix.height, pix.stride,
+                           QImage.Format.Format_RGB888)
+            self.page_view.show_page_preview(index, QPixmap.fromImage(image))
+
+        try:
+            opacity = self._ask_opacity(current, preview)
+        finally:
+            self.page_view.clear_page_preview()
+        if opacity is None or abs(opacity - current) < 1e-4:
+            return False
+        try:
+            changed = placement.set_opacity(self._session, selection, opacity)
+        except ObjectError as exc:
+            self._show_error("Can't change the opacity", str(exc))
+            return False
+        self._after_edit(None)
+        self.page_view.set_selection(changed)
+        self.statusBar().showMessage(f"Opacity {round(opacity * 100)}%", 4000)
+        return True
+
+    def arrange(self, where: str) -> bool:
+        """Arrange ▸ Bring to Front / Forward, Send Backward / to Back."""
+        selection = self.page_view.selection
+        if self._session is None or not self._one_page(selection):
+            return False
+        self.page_view.commit_pending_move()
+        selection = self.page_view.selection
+        try:
+            arranged = placement.arrange(self._session, selection, where)
+        except ObjectError as exc:
+            self.statusBar().showMessage(str(exc), 4000)
+            return False
+        self._after_edit(None)
+        self.page_view.set_selection(arranged)
+        self.statusBar().showMessage(self._session.undo_label, 3000)
+        return True
+
+    @staticmethod
+    def _one_page(selection) -> bool:
+        return bool(selection) and len({o.page for o in selection}) == 1
+
+    def _update_object_actions(self) -> None:
+        selection = self.page_view.selection if self._session is not None else []
+        free = self._editing is None
+        self.image_size_action.setEnabled(free and self.page_view.resizable is not None)
+        self.opacity_action.setEnabled(free and self._one_page(selection))
+        for action in self.arrange_actions.values():
+            action.setEnabled(free and self._one_page(selection))
+
+    def _update_arrange_actions(self) -> None:
+        """Grey out the moves that wouldn't change anything (when a menu opens)."""
+        self._update_object_actions()
+        selection = self.page_view.selection
+        if self._session is None or self._editing is not None or \
+                not self._one_page(selection):
+            return
+        try:
+            possible = placement.arrange_options(self._session, selection)
+        except ObjectError:
+            possible = set()
+        for where, action in self.arrange_actions.items():
+            action.setEnabled(where in possible)
+
     def copy_selection(self) -> bool:
         selection = self.page_view.selection
         if not selection or self._session is None:
@@ -1095,6 +1352,7 @@ class MainWindow(QMainWindow):
                                          and selection[0].kind is Kind.TEXT)
         self.edit_paragraph_action.setEnabled(
             not editing and bool(selection) and all(o.kind is Kind.TEXT for o in selection))
+        self._update_object_actions()
         if not selection:
             self.statusBar().clearMessage()
             return
@@ -1214,6 +1472,26 @@ class MainWindow(QMainWindow):
                                         QLineEdit.EchoMode.Password)
         return text if ok else None
 
+    def _ask_image_path(self) -> str | None:
+        recent = self._recent_files()
+        start = str(Path(recent[0]).parent) if recent else ""
+        path, _ = QFileDialog.getOpenFileName(self, "Insert Image", start, image_filter())
+        return path or None
+
+    def _ask_image_size(self, width: float, height: float) -> tuple[float, float] | None:
+        dialog = ImageSizeDialog(width, height,
+                                 str(self._settings.value("image_size_unit", "mm")), self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        self._settings.setValue("image_size_unit", dialog.unit)
+        return dialog.size
+
+    def _ask_opacity(self, opacity: float, preview) -> float | None:
+        dialog = OpacityDialog(opacity, preview, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return dialog.opacity
+
     def _ask_open_path(self, title: str) -> str | None:
         recent = self._recent_files()
         start = str(Path(recent[0]).parent) if recent else ""
@@ -1290,14 +1568,24 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------- drag & drop
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
-        if pdf_paths_from_mime(event.mimeData()):
+        mime = event.mimeData()
+        if pdf_paths_from_mime(mime) or (self._session is not None
+                                         and image_paths_from_mime(mime)):
             event.acceptProposedAction()
+
+    def dragMoveEvent(self, event) -> None:  # noqa: N802 (Qt naming)
+        event.acceptProposedAction()
 
     def dropEvent(self, event: QDropEvent) -> None:
         paths = pdf_paths_from_mime(event.mimeData())
         if paths:
             event.acceptProposedAction()
             self.open_file(paths[0])
+            return
+        images = image_paths_from_mime(event.mimeData())
+        if images and self._session is not None:
+            event.acceptProposedAction()
+            self._insert_dropped_images(images, event.position().toPoint())
 
     # -------------------------------------------------------------- UI state
 
@@ -1326,6 +1614,8 @@ class MainWindow(QMainWindow):
         self.edit_paragraph_action.setEnabled(
             bool(selection) and all(o.kind is Kind.TEXT for o in selection))
         self._update_paste_action()
+        self._update_object_actions()
+        self.insert_image_action.setEnabled(has_doc and self._editing is None)
         for action in self.format_actions:
             action.setEnabled(self._editing is not None)
         if self._editing is not None:
@@ -1404,3 +1694,9 @@ class MainWindow(QMainWindow):
     def _focus_page_box(self) -> None:
         self.page_box.setFocus()
         self.page_box.selectAll()
+
+
+def _size_text(width: float, height: float) -> str:
+    """A size in points and millimetres, for the status bar."""
+    mm = 25.4 / 72
+    return f"{width:.1f} × {height:.1f} pt ({width * mm:.1f} × {height * mm:.1f} mm)"

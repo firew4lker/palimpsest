@@ -17,6 +17,11 @@ without the objects and the objects follow the mouse (``placement.preview``); on
 release, or a moment after the last nudge, ``moveRequested`` asks the main window to
 move them. Shift while dragging keeps the move horizontal or vertical; Esc cancels.
 
+Resizing: a single selected image gets eight handles. Dragging a corner scales it
+keeping its proportions (Shift: freely), an edge stretches one side, Alt scales about
+the centre. The preview scales the moving objects' picture; on release
+``resizeRequested`` asks the main window to resize it (``placement.resize_objects``).
+
 Text editing: double-clicking text asks (``textEditRequested``) for an inline
 editor, which the main window opens with ``start_text_edit`` (one line) or
 ``start_paragraph_edit`` (a paragraph; Ctrl+double-click). While it is open,
@@ -61,6 +66,9 @@ SAME_SPOT = 3                   # pixels: repeated clicks here cycle candidates
 NUDGE_STEP = 5.0                # points per arrow key press
 FINE_NUDGE_STEP = 0.5           # points per Shift+arrow key press
 NUDGE_COMMIT_MS = 700           # nudges are applied this long after the last key press
+HANDLE_SIZE = 8                 # pixels: resize handles on a selected image
+HANDLE_GRAB = 6                 # pixels from a handle's centre that grab it
+HANDLES = [(0, 0), (0.5, 0), (1, 0), (1, 0.5), (1, 1), (0.5, 1), (0, 1), (0, 0.5)]
 
 
 class MovePreview:
@@ -92,6 +100,15 @@ class MovePreview:
         self.objects.setPos(self.origin + QPointF(dx, dy))
         for item in self.outlines:
             item.setPos(dx, dy)
+
+    def set_box(self, old: QRectF, new: QRectF) -> None:
+        """Show the objects scaled from ``old`` to ``new`` (page coordinates)."""
+        sx, sy = new.width() / old.width(), new.height() / old.height()
+        self.objects.setTransform(QTransform.fromScale(sx, sy))   # (on top of its scale)
+        self.objects.setPos(new.left() + (self.origin.x() - old.left()) * sx,
+                            new.top() + (self.origin.y() - old.top()) * sy)
+        for item in self.outlines:
+            item.setRect(new)
 
     def remove(self, scene) -> None:
         for item in (self.background, self.objects):
@@ -170,6 +187,8 @@ class PageView(QGraphicsView):
     paragraphEditRequested = Signal(object, object)  # PageObject, unrotated point
     moveRequested = Signal(object, float, float)  # objects, displayed offset (points)
     moveFailed = Signal(str)
+    resizeRequested = Signal(object, object)    # objects, new display box (x0, y0, x1, y1)
+    resizing = Signal(float, float)             # width, height in points, while dragging
     movePendingChanged = Signal(bool)
     overlayClicked = Signal(str, object)   # kind (objects.overlay_at), global QPoint   # a move is being shown, not yet applied
 
@@ -229,6 +248,13 @@ class PageView(QGraphicsView):
         self._nudge_timer.setInterval(NUDGE_COMMIT_MS)
         self._nudge_timer.timeout.connect(self.commit_pending_move)
         self.context_point: tuple[int, QPointF] | None = None   # last right-click
+        # Resizing a single selected image.
+        self._handles: list[tuple[QGraphicsRectItem, tuple[float, float]]] = []
+        self._resize: dict | None = None
+        # A rendered page shown over a page (e.g. while choosing an opacity).
+        self._preview_item: QGraphicsPixmapItem | None = None
+        # Set by the main window: things to do just before the right-click menu opens.
+        self.before_context_menu = None
 
     # ---------------------------------------------------------------- document
 
@@ -248,6 +274,9 @@ class PageView(QGraphicsView):
         self._text_overlay = None
         self._move = None
         self._drag = None
+        self._handles = []
+        self._resize = None
+        self._preview_item = None
         self._nudge_timer.stop()
         self._selection_items.clear()
         self._hover_item = None
@@ -413,6 +442,10 @@ class PageView(QGraphicsView):
             self.nudge(arrows[key][0] * step, arrows[key][1] * step)
             event.accept()
             return
+        if key == Qt.Key.Key_Escape and self._resize is not None:
+            self._finish_resize(apply=False)
+            event.accept()
+            return
         if key == Qt.Key.Key_Escape and self._move is not None:
             self.cancel_move()
             event.accept()
@@ -442,8 +475,8 @@ class PageView(QGraphicsView):
     def selection(self) -> list[PageObject]:
         return list(self._selection)
 
-    def set_context_actions(self, actions: list[QAction | None]) -> None:
-        """Actions for the right-click menu (None = separator)."""
+    def set_context_actions(self, actions: list[QAction | QMenu | None]) -> None:
+        """Actions (or submenus) for the right-click menu (None = separator)."""
         self._context_actions = actions
 
     def clear_selection(self) -> None:
@@ -458,7 +491,138 @@ class PageView(QGraphicsView):
         self._selection_items = [
             _overlay(_qrect(obj.display_bbox), self._items[obj.page], hover=False)
             for obj in self._selection if obj.page < len(self._items)]
+        self._make_handles()
         self.selectionChanged.emit()
+
+    # --------------------------------------------------------------- resizing
+
+    @property
+    def resizable(self) -> PageObject | None:
+        """The selected object that can be resized with handles (a single image)."""
+        if len(self._selection) == 1 and self._selection[0].kind is Kind.IMAGE:
+            return self._selection[0]
+        return None
+
+    def _make_handles(self) -> None:
+        for item, _where in self._handles:
+            if item.scene() is not None:
+                self.scene().removeItem(item)
+        self._handles = []
+        obj = self.resizable
+        if obj is None or obj.page >= len(self._items):
+            return
+        pen = QPen(SELECTION_COLOR, 1.0)
+        pen.setCosmetic(True)
+        half = HANDLE_SIZE / 2
+        for where in HANDLES:
+            item = QGraphicsRectItem(-half, -half, HANDLE_SIZE, HANDLE_SIZE,
+                                     self._items[obj.page])
+            item.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
+            item.setPen(pen)
+            item.setBrush(QBrush(Qt.GlobalColor.white))
+            item.setZValue(11)
+            item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+            self._handles.append((item, where))
+        self._place_handles(_qrect(obj.display_bbox))
+
+    def _place_handles(self, box: QRectF) -> None:
+        for item, (fx, fy) in self._handles:
+            item.setPos(box.left() + fx * box.width(), box.top() + fy * box.height())
+
+    def _show_handles(self, shown: bool) -> None:
+        for item, _where in self._handles:
+            item.setVisible(shown)
+
+    def handle_at(self, pos: QPoint) -> tuple[float, float] | None:
+        """The resize handle under a viewport position, as (x, y) fractions of the box."""
+        for item, where in self._handles:
+            if not item.isVisible():
+                continue
+            centre = self.mapFromScene(item.scenePos())
+            if abs(centre.x() - pos.x()) <= HANDLE_GRAB and \
+                    abs(centre.y() - pos.y()) <= HANDLE_GRAB:
+                return where
+        return None
+
+    @staticmethod
+    def _handle_cursor(where: tuple[float, float]) -> Qt.CursorShape:
+        fx, fy = where
+        if fx == 0.5:
+            return Qt.CursorShape.SizeVerCursor
+        if fy == 0.5:
+            return Qt.CursorShape.SizeHorCursor
+        return Qt.CursorShape.SizeFDiagCursor if fx == fy else Qt.CursorShape.SizeBDiagCursor
+
+    def _begin_resize(self, where: tuple[float, float], pos: QPoint) -> None:
+        obj = self.resizable
+        self._resize = {"where": where, "target": obj, "box": QRectF(_qrect(obj.display_bbox)),
+                        "pos": QPoint(pos), "preview": None, "new": None}
+
+    def _resize_to(self, pos: QPoint, modifiers) -> None:
+        drag = self._resize
+        if drag["preview"] is None:
+            if (pos - drag["pos"]).manhattanLength() < DRAG_THRESHOLD:
+                return
+            try:
+                shown = placement.preview(self._session, [drag["target"]],
+                                          self._target_scale())
+            except ObjectError as exc:
+                self._resize = None
+                self.moveFailed.emit(str(exc))
+                return
+            self._set_hover(None)
+            drag["preview"] = MovePreview(self, drag["target"].page, [drag["target"]], shown)
+            self._show_handles(True)
+        new = resized_box(drag["box"], drag["where"],
+                          self._local_point(drag["target"].page, pos),
+                          free=bool(modifiers & Qt.KeyboardModifier.ShiftModifier),
+                          centred=bool(modifiers & Qt.KeyboardModifier.AltModifier))
+        drag["new"] = new
+        drag["preview"].set_box(drag["box"], new)
+        self._place_handles(new)
+        self.resizing.emit(new.width(), new.height())
+
+    def _finish_resize(self, apply: bool) -> None:
+        drag, self._resize = self._resize, None
+        if drag is None:
+            return
+        if drag["preview"] is not None:
+            drag["preview"].remove(self.scene())
+            for item in drag["preview"].outlines:
+                item.setRect(_qrect(drag["target"].display_bbox))
+        self._place_handles(drag["box"])
+        new = drag["new"]
+        if apply and new is not None and new != drag["box"]:
+            self.resizeRequested.emit([drag["target"]],
+                                      (new.left(), new.top(), new.right(), new.bottom()))
+
+    @property
+    def is_resizing(self) -> bool:
+        return self._resize is not None
+
+    # ---------------------------------------------------------------- preview
+
+    def show_page_preview(self, index: int, pixmap: QPixmap) -> None:
+        """Show ``pixmap`` (the whole page, rendered) over page ``index``."""
+        self.clear_page_preview()
+        if not 0 <= index < len(self._items):
+            return
+        item = QGraphicsPixmapItem(pixmap, self._items[index])
+        item.setScale(self._items[index].boundingRect().width() / pixmap.width())
+        item.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
+        item.setZValue(3)
+        item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        self._preview_item = item
+
+    def clear_page_preview(self) -> None:
+        if self._preview_item is not None and self._preview_item.scene() is not None:
+            self.scene().removeItem(self._preview_item)
+        self._preview_item = None
+
+    @property
+    def render_scale(self) -> float:
+        """Pixels per point the pages are rendered at now."""
+        return self._target_scale()
 
     def select_all_on_page(self, index: int | None = None) -> None:
         self.commit_pending_move()
@@ -550,6 +714,7 @@ class PageView(QGraphicsView):
             self.moveFailed.emit(str(exc))
             return False
         self._move = MovePreview(self, targets[0].page, targets, shown)
+        self._show_handles(False)
         self.movePendingChanged.emit(True)
         return True
 
@@ -578,6 +743,7 @@ class PageView(QGraphicsView):
         move, self._move = self._move, None
         if move is not None:
             move.remove(self.scene())
+            self._show_handles(True)
             self.movePendingChanged.emit(False)
 
     def _local_point(self, index: int, pos: QPoint) -> QPointF:
@@ -672,6 +838,11 @@ class PageView(QGraphicsView):
             return
         self.setFocus()
         pos = event.position().toPoint()
+        where = self.handle_at(pos) if self._move is None else None
+        if where is not None:
+            self._begin_resize(where, pos)
+            event.accept()
+            return
         additive = bool(event.modifiers() & (Qt.KeyboardModifier.ControlModifier
                                              | Qt.KeyboardModifier.ShiftModifier))
         found = self.candidates_at(pos)
@@ -712,6 +883,10 @@ class PageView(QGraphicsView):
         if self._text_overlay is not None:
             super().mouseMoveEvent(event)
             return
+        if self._resize is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            self._resize_to(pos, event.modifiers())
+            event.accept()
+            return
         if self._drag is not None and event.buttons() & Qt.MouseButton.LeftButton:
             drag = self._drag
             if not drag["moving"]:
@@ -748,6 +923,12 @@ class PageView(QGraphicsView):
             event.accept()
             return
         if not event.buttons() and self._session is not None and self._move is None:
+            where = self.handle_at(pos)
+            if where is not None:
+                self._set_hover(None)
+                self.viewport().setCursor(self._handle_cursor(where))
+                super().mouseMoveEvent(event)
+                return
             found = self.candidates_at(pos)
             self._set_hover(found[1][0] if found and found[1] else None)
             over_selected = bool(found and any(o in self._selection for o in found[1]))
@@ -760,6 +941,10 @@ class PageView(QGraphicsView):
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if self._text_overlay is not None:
             super().mouseReleaseEvent(event)
+            return
+        if event.button() == Qt.MouseButton.LeftButton and self._resize is not None:
+            self._finish_resize(apply=True)
+            event.accept()
             return
         if event.button() == Qt.MouseButton.LeftButton and self._drag is not None:
             drag, self._drag = self._drag, None
@@ -824,10 +1009,14 @@ class PageView(QGraphicsView):
         found = self.candidates_at(event.pos())
         if found and found[1] and not any(o in self._selection for o in found[1]):
             self.set_selection([found[1][0]])
+        if self.before_context_menu is not None:
+            self.before_context_menu()
         menu = QMenu(self)
         for action in self._context_actions:
             if action is None:
                 menu.addSeparator()
+            elif isinstance(action, QMenu):
+                menu.addMenu(action)
             else:
                 menu.addAction(action)
         menu.exec(event.globalPos())
@@ -903,3 +1092,49 @@ class PageView(QGraphicsView):
 
 def _pixmap_bytes(pixmap: QPixmap) -> int:
     return pixmap.width() * pixmap.height() * max(pixmap.depth(), 8) // 8
+
+
+def resized_box(box: QRectF, where: tuple[float, float], point: QPointF, *,
+                free: bool = False, centred: bool = False,
+                minimum: float = placement.MIN_SIZE) -> QRectF:
+    """``box`` resized by dragging its handle ``where`` ((x, y) fractions: 0, 0.5, 1) to
+    ``point``. A corner keeps the proportions unless ``free``; ``centred`` resizes about
+    the centre. The box never flips and stays at least ``minimum`` points wide/high."""
+    fx, fy = where
+    left, top, right, bottom = box.left(), box.top(), box.right(), box.bottom()
+    cx, cy = box.center().x(), box.center().y()
+    w, h = box.width(), box.height()
+    # The new half-extents (centred) or extents (from the opposite side).
+    if fx != 0.5:
+        anchor_x = cx if centred else (right if fx == 0 else left)
+        span = (anchor_x - point.x()) if fx == 0 else (point.x() - anchor_x)
+        new_w = max(minimum, span * (2 if centred else 1))
+    else:
+        new_w = w
+    if fy != 0.5:
+        anchor_y = cy if centred else (bottom if fy == 0 else top)
+        span = (anchor_y - point.y()) if fy == 0 else (point.y() - anchor_y)
+        new_h = max(minimum, span * (2 if centred else 1))
+    else:
+        new_h = h
+    if fx != 0.5 and fy != 0.5 and not free and w > 0 and h > 0:
+        k = max(new_w / w, new_h / h)
+        k = max(k, minimum / w, minimum / h)
+        new_w, new_h = w * k, h * k
+    if centred:
+        x0, x1 = cx - new_w / 2, cx + new_w / 2
+        y0, y1 = cy - new_h / 2, cy + new_h / 2
+    else:
+        if fx == 0:
+            x0, x1 = right - new_w, right
+        elif fx == 1:
+            x0, x1 = left, left + new_w
+        else:
+            x0, x1 = left, right
+        if fy == 0:
+            y0, y1 = bottom - new_h, bottom
+        elif fy == 1:
+            y0, y1 = top, top + new_h
+        else:
+            y0, y1 = top, bottom
+    return QRectF(QPointF(x0, y0), QPointF(x1, y1))
