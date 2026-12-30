@@ -1,0 +1,49 @@
+# Maintainer: firew4lker <firew4lker at users dot noreply dot github dot com>
+#
+# Palimpsest from the AppImage of a GitHub release. Build and install it with:
+#   makepkg -si
+#
+# The AppImage is unpacked into /opt/palimpsest, so it runs without FUSE. It carries
+# its own Qt, PyMuPDF, MuPDF and FreeType, so it isn't affected by bugs in the
+# system's copies (such as the FreeType 2.15.0 rotated-text bug).
+
+pkgname=palimpsest-bin
+_pkgname=palimpsest
+pkgver=0.1.2
+pkgrel=1
+pkgdesc="A focused PDF editor: edit text in place in the document's own fonts, insert images, draw shapes, remove watermarks (AppImage build)"
+arch=('x86_64')
+url="https://github.com/firew4lker/palimpsest"
+license=('AGPL-3.0-or-later')
+depends=('glibc' 'hicolor-icon-theme')
+provides=("$_pkgname")
+conflicts=("$_pkgname" 'palimpsest-git')
+options=('!strip' '!debug')
+_appimage="Palimpsest-$pkgver-x86_64.AppImage"
+source=("$url/releases/download/v$pkgver/$_appimage")
+noextract=("$_appimage")
+sha256sums=('4a2fe7fdcae433b3b0515d7b281c5e1cabf31031e06fd21f9616371129864c5a')
+
+prepare() {
+    rm -rf squashfs-root
+    chmod +x "$_appimage"
+    "./$_appimage" --appimage-extract >/dev/null
+}
+
+package() {
+    cd squashfs-root
+    install -d "$pkgdir/opt"
+    cp -a usr/lib/palimpsest "$pkgdir/opt/$_pkgname"
+    chmod -R u+rwX,go+rX,go-w "$pkgdir/opt/$_pkgname"
+
+    install -d "$pkgdir/usr/bin"
+    ln -s "/opt/$_pkgname/palimpsest" "$pkgdir/usr/bin/palimpsest"
+
+    install -Dm644 palimpsest.desktop -t "$pkgdir/usr/share/applications/"
+    install -Dm644 usr/share/icons/hicolor/scalable/apps/palimpsest.svg \
+        -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
+    install -Dm644 usr/share/icons/hicolor/256x256/apps/palimpsest.png \
+        -t "$pkgdir/usr/share/icons/hicolor/256x256/apps/"
+    install -Dm644 usr/share/metainfo/palimpsest.appdata.xml \
+        "$pkgdir/usr/share/metainfo/palimpsest.metainfo.xml"
+}

@@ -79,23 +79,36 @@ It is built on Ubuntu 22.04 and runs on that and newer distributions.
 
 ### Arch Linux
 
-The repository has a PKGBUILD for `palimpsest-git`, which builds the latest source
-with Arch's own Python packages and runs the tests:
+The repository has two PKGBUILDs; install one of them (they conflict). First:
 
 ```bash
 git clone https://github.com/firew4lker/palimpsest.git
+```
+
+**`palimpsest-bin`** installs the AppImage of the latest release, unpacked into
+`/opt/palimpsest` (no FUSE needed). It has its own libraries, so it isn't affected by
+the FreeType bug below:
+
+```bash
+cd palimpsest/packaging/arch-bin
+makepkg -si
+```
+
+**`palimpsest-git`** builds the latest source with Arch's own Python packages and runs
+the tests. Run it again to update to the latest source:
+
+```bash
 cd palimpsest/packaging/arch
 makepkg -si
 ```
 
-Run it again to update to the latest version. Start Palimpsest from your application
-menu, or with `palimpsest file.pdf`.
+Start Palimpsest from your application menu, or with `palimpsest file.pdf`.
 
 FreeType 2.15.0, which Arch currently ships, has a bug that makes MuPDF draw text
 rotated near 45°, 135°, 225° or 315° (such as diagonal watermarks) as large black
-shapes. Palimpsest installed this way shows it on screen until Arch's `freetype2` has
-the fix (upstream commit 05f343a). Saved files are not affected, and the AppImage,
-which has its own FreeType, draws the text correctly.
+shapes. `palimpsest-git` shows it on screen until Arch's `freetype2` has the fix
+(upstream commit 05f343a). Saved files are not affected, and `palimpsest-bin` and the
+AppImage, which have their own FreeType, draw the text correctly.
 
 ## Setup (from source)
 
