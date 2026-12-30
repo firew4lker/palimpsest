@@ -68,6 +68,9 @@ class PageObject:
     color: int = 0             # TEXT: sRGB colour as 0xRRGGBB
     alpha: int = 255           # TEXT: opacity 0-255
     has_mask: bool = False     # IMAGE: soft mask / transparency
+    # TEXT: underlines and strikethroughs drawn for the line (DRAWING objects): they go
+    # with the text when it is deleted, moved or copied, and aren't selectable alone.
+    decorations: tuple[PageObject, ...] = ()
 
     @property
     def description(self) -> str:
@@ -122,7 +125,13 @@ def _display(rect: pymupdf.Rect, page: pymupdf.Page) -> Box:
 
 
 def _list_text(session: DocumentSession, index: int) -> list[PageObject]:
-    return list_text_on_page(session.doc[index], index)
+    return list_text_on_page(session.doc[index], index, decorations(session, index))
+
+
+def decorations(session: DocumentSession, index: int) -> dict[int, list[Decoration]]:
+    """Underlines and strikethroughs of the page's text lines, by line index."""
+    return session.cached(("decorations", index),
+                          lambda: find_decorations(session.doc[index]))
 
 
 def raw_text(page: pymupdf.Page) -> dict:
@@ -140,8 +149,11 @@ def raw_text(page: pymupdf.Page) -> dict:
     return raw
 
 
-def list_text_on_page(page: pymupdf.Page, index: int) -> list[PageObject]:
+def list_text_on_page(page: pymupdf.Page, index: int,
+                      decos: dict[int, list[Decoration]] | None = None) -> list[PageObject]:
     objects: list[PageObject] = []
+    if decos is None:
+        decos = find_decorations(page)
     for block in raw_text(page)["blocks"]:
         for line in block.get("lines", []):
             chars = [c for span in line["spans"] for c in span["chars"]]
@@ -161,8 +173,114 @@ def list_text_on_page(page: pymupdf.Page, index: int) -> list[PageObject]:
                 font_size=float(span.get("size", 0.0)),
                 angle=math.degrees(math.atan2(-sin, cos)),  # PyMuPDF y axis points down
                 color=int(span.get("color", 0)), alpha=int(span.get("alpha", 255)),
+                decorations=tuple(d.shape for d in decos.get(len(objects), ())),
             ))
     return objects
+
+
+# ------------------------------------------------------- underline, strikethrough
+
+UNDERLINE_ZONE = (0.0, 0.42)     # centre below the baseline, in font sizes
+STRIKE_ZONE = (-0.62, -0.12)     # centre above the baseline (negative: up)
+DECORATION_MAX = 0.13            # thickest decoration, in font sizes
+DECORATION_SLACK = 0.35          # how far it may reach past the text, in font sizes
+
+
+@dataclass(frozen=True)
+class Decoration:
+    """An underline or strikethrough: a thin bar along a text line."""
+    kind: str                      # "underline" or "strike"
+    shape: PageObject              # the drawing (to remove, move or copy it)
+    t0: float                      # along the line, from its first glyph's origin
+    t1: float
+    offset: float                  # its centre across the line, from the baseline (+ down)
+    thickness: float
+    color: int                     # 0xRRGGBB
+
+
+def find_decorations(page: pymupdf.Page, raw: dict | None = None,
+                     drawings: list | None = None) -> dict[int, list[Decoration]]:
+    """Thin bars drawn along text lines, just under the baseline (underlines) or through
+    the middle of the letters (strikethroughs), by text line index (as in text_objects).
+    Each drawing belongs to one line at most."""
+    raw = raw or raw_text(page)
+    drawings = page.get_drawings() if drawings is None else drawings
+    bars = [(i, d) for i, d in enumerate(drawings) if _bar_like(d)]
+    found: dict[int, list[Decoration]] = {}
+    if not bars:
+        return found
+    used: set[int] = set()
+    index = -1
+    for block in raw["blocks"]:
+        for line in block.get("lines", []):
+            chars = [c for span in line["spans"] for c in span["chars"]]
+            visible = [c for c in chars if not c["c"].isspace()]
+            if not visible:
+                continue
+            index += 1
+            d = pymupdf.Point(line.get("dir", (1.0, 0.0)))
+            if min(abs(d.x), abs(d.y)) > 1e-3:
+                continue                        # diagonal text: boxes don't tell
+            size = max(span["size"] for span in line["spans"]) or 1.0
+            origin = pymupdf.Point(visible[0]["origin"])
+            normal = pymupdf.Point(-d.y, d.x)
+
+            def along(p, d=d, origin=origin):
+                q = pymupdf.Point(p) - origin
+                return q.x * d.x + q.y * d.y
+
+            def across(p, normal=normal, origin=origin):
+                q = pymupdf.Point(p) - origin
+                return q.x * normal.x + q.y * normal.y
+
+            starts = [along(c["origin"]) for c in visible]
+            ends = [t + abs(pymupdf.Rect(c["bbox"]).width * d.x)
+                    + abs(pymupdf.Rect(c["bbox"]).height * d.y)
+                    for t, c in zip(starts, visible)]
+            first, last = min(starts), max(ends)
+            for i, drawing in bars:
+                if i in used:
+                    continue
+                rect = pymupdf.Rect(drawing["rect"])
+                ts = [along(p) for p in (rect.tl, rect.br)]
+                ns = [across(p) for p in (rect.tl, rect.br)]
+                t0, t1 = min(ts), max(ts)
+                n0, n1 = min(ns), max(ns)
+                thickness = n1 - n0
+                if drawing.get("type") == "s" or thickness < 1e-3:
+                    thickness = max(thickness, float(drawing.get("width") or 0.0))
+                middle = (n0 + n1) / 2
+                if not 0 < thickness <= DECORATION_MAX * size or t1 - t0 < 0.3 * size:
+                    continue
+                if t0 < first - DECORATION_SLACK * size or t1 > last + DECORATION_SLACK * size:
+                    continue
+                if not any(t0 <= (a + b) / 2 <= t1 for a, b in zip(starts, ends)):
+                    continue
+                if UNDERLINE_ZONE[0] * size < middle <= UNDERLINE_ZONE[1] * size:
+                    kind = "underline"
+                elif STRIKE_ZONE[0] * size <= middle <= STRIKE_ZONE[1] * size:
+                    kind = "strike"
+                else:
+                    continue
+                used.add(i)
+                color = drawing.get("fill") if drawing.get("type") != "s" else None
+                color = color or drawing.get("color") or (0, 0, 0)
+                rgb = tuple(max(0, min(255, round(v * 255))) for v in color[:3])
+                found.setdefault(index, []).append(Decoration(
+                    kind, _drawing_object(drawing, page, page.number, i), t0, t1, middle, thickness,
+                    (rgb[0] << 16) | (rgb[1] << 8) | rgb[2]))
+    return found
+
+
+def _bar_like(drawing: dict) -> bool:
+    """A path that may be an underline: one line or one quadrilateral, no clipping."""
+    items = drawing.get("items") or []
+    if not items or drawing.get("type") not in ("f", "s", "fs"):
+        return False
+    kinds = [item[0] for item in items]
+    if kinds in (["re"], ["qu"], ["l"]):
+        return True
+    return len(kinds) <= 4 and all(k == "l" for k in kinds)
 
 
 def _list_images(session: DocumentSession, index: int) -> list[PageObject]:
@@ -211,20 +329,28 @@ def list_images_on_page(page: pymupdf.Page, index: int) -> list[PageObject]:
 def _list_drawings(session: DocumentSession, index: int) -> list[PageObject]:
     page = session.doc[index]
     objects: list[PageObject] = []
-    for drawing in page.get_drawings():
+    # Underlines and strikethroughs belong to their text (see find_decorations).
+    taken = {d.shape.index for decos in decorations(session, index).values() for d in decos}
+    for i, drawing in enumerate(page.get_drawings()):
         rect = pymupdf.Rect(drawing["rect"])
-        if rect.width <= 0 and rect.height <= 0:
+        if (rect.width <= 0 and rect.height <= 0) or i in taken:
             continue
-        path_type = drawing.get("type", "f")
-        display = _display(rect, page)
-        objects.append(PageObject(
-            kind=Kind.DRAWING, page=index, index=len(objects), bbox=tuple(rect),
-            display_bbox=display, hit_boxes=(display,), path_type=path_type,
-            stroke_width=float(drawing.get("width") or 0.0),
-            stroke_color=_color(drawing.get("color")), fill_color=_color(drawing.get("fill")),
-            outline_only=path_type == "s",
-        ))
+        objects.append(_drawing_object(drawing, page, index, len(objects)))
     return objects
+
+
+def _drawing_object(drawing: dict, page: pymupdf.Page, page_index: int,
+                    index: int) -> PageObject:
+    rect = pymupdf.Rect(drawing["rect"])
+    path_type = drawing.get("type", "f")
+    display = _display(rect, page)
+    return PageObject(
+        kind=Kind.DRAWING, page=page_index, index=index, bbox=tuple(rect),
+        display_bbox=display, hit_boxes=(display,), path_type=path_type,
+        stroke_width=float(drawing.get("width") or 0.0),
+        stroke_color=_color(drawing.get("color")), fill_color=_color(drawing.get("fill")),
+        outline_only=path_type == "s",
+    )
 
 
 # --------------------------------------------------------------- hit-testing
@@ -306,9 +432,16 @@ class TargetMatcher:
         self.spaces = PointSet([o for t in self.texts for o in t.space_origins])
         self._image_boxes = [pymupdf.Rect(t.bbox) for t in self.images]
         self._path_boxes = [_path_boxes(t) for t in self.drawings]
+        # The texts' underlines go with them (not counted: a missing one is no error).
+        self._decoration_boxes = [box for t in self.texts for d in t.decorations
+                                  for box in _path_boxes(d)]
         self.glyph_hits = 0
         self.image_hits = 0
         self.path_hits = [0] * len(self.drawings)
+
+    @property
+    def has_decorations(self) -> bool:
+        return bool(self._decoration_boxes)
 
     def glyph(self, origin: pymupdf.Point) -> bool:
         if (origin.x, origin.y) in self.origins:
@@ -327,7 +460,7 @@ class TargetMatcher:
             if any(_close(tuple(rect), box, PATH_TOLERANCE) for box in boxes):
                 self.path_hits[i] += 1
                 return True
-        return False
+        return any(_close(tuple(rect), box, PATH_TOLERANCE) for box in self._decoration_boxes)
 
     def missing(self) -> str:
         """Which kind of target was not found ("" if all were)."""
@@ -349,7 +482,7 @@ def delete_on_page(page: pymupdf.Page, targets: list[PageObject], *, strict: boo
     filter_page(page,
                 glyph=match.glyph if match.texts else None,
                 image=match.image if match.images else None,
-                path=match.path if match.drawings else None)
+                path=match.path if match.drawings or match.has_decorations else None)
     if not strict:
         return
     # Every selected object must have been found; otherwise roll back.

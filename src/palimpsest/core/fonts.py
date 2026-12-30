@@ -782,3 +782,47 @@ class FontChoice:
     @property
     def substituted(self) -> bool:
         return self.fallback is not None
+
+
+# ============================================================ formatting
+
+def _face_of(style_name: str) -> tuple[bool, bool]:
+    lower = style_name.lower()
+    return (any(w in lower for w in ("bold", "black", "heavy", "semibold")),
+            "italic" in lower or "oblique" in lower)
+
+
+def variant_font(family: str, bold: bool, italic: bool) -> Fallback | None:
+    """The installed (or standard) font of ``family`` in exactly this face, or None.
+
+    Standard families (Helvetica, Times, Courier and their metric twins) always have
+    all four faces; other families need fontconfig's best match to be of the family
+    (or a metric-compatible alias, such as Carlito for Calibri) and of the face."""
+    style = Style(bold=bold, italic=italic)
+    key = _key(family)
+    group = _FAMILY_ALIASES.get(key)
+    if group and key in _BASE14_NAMES:
+        return _base14(group, style)
+    for display, path, index in _fc_matches(family, bold, italic)[:1]:
+        fam, _tab, sty = display.partition("\t")
+        same_family = _key(fam) == key or (fam != _default_family() and not group)
+        if same_family and _face_of(sty or "Regular") == (bold, italic) \
+                and _font_file(path, index) is not None:
+            return Fallback(display.replace("\t", " "), path=path, index=index)
+    if group:
+        return _base14(group, style)      # a metric-compatible standard font
+    return None
+
+
+@functools.cache
+def installed_families() -> tuple[str, ...]:
+    """Font families installed on the system (fontconfig), sorted; the standard PDF
+    families are always included."""
+    names = {"Helvetica", "Times", "Courier"}
+    try:
+        out = subprocess.run(["fc-list", "--format", "%{family[0]}\n", ":scalable=true"],
+                             capture_output=True, text=True, timeout=20).stdout
+        names |= {line.strip() for line in out.splitlines() if line.strip()}
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return tuple(sorted(names, key=str.lower))

@@ -63,6 +63,19 @@ def run(folder: Path | None = None, out: Callable[[str], None] = print) -> int:
         assert "Self test ΑΒΓ ✓" in s.doc[0].get_text(), s.doc[0].get_text()
         return "fallback: " + ", ".join(plan.substitutes)
 
+    def format_text():
+        import dataclasses
+        from palimpsest.core import formatting
+        s = state["s"]
+        obj = find(s, "Self test ΑΒΓ ✓")
+        line = text_edit.read_line(s, obj)
+        formats = [dataclasses.replace(f, bold=True, underline=True) if i < 4 else f
+                   for i, f in enumerate(formatting.line_formats(line))]
+        plan = text_edit.replace_text(s, obj, line.text, formats=formats)
+        again = formatting.line_formats(text_edit.read_line(s, find(s, line.text)))
+        assert again[0].bold and again[0].underline and not again[-1].bold, again
+        return ", ".join(plan.notes) or "bold"
+
     def delete_image():
         s = state["s"]
         image = objects.image_objects(s, 0)[0]
@@ -84,6 +97,7 @@ def run(folder: Path | None = None, out: Callable[[str], None] = print) -> int:
 
     for name, step in [("open", open_doc), ("edit text, same font", edit_same_font),
                        ("edit text, fallback font", edit_fallback),
+                       ("format text", format_text),
                        ("delete image", delete_image), ("delete page", delete_page),
                        ("save and reopen", save_and_reopen)]:
         check(name, step)

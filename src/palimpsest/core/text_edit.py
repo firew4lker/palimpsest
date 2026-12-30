@@ -20,8 +20,10 @@ Everything happens inside one ``session.edit``: one undo step, rolled back on er
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import math
+import statistics
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -39,6 +41,7 @@ logging.getLogger("fontTools").setLevel(logging.ERROR)  # subsetting chatter
 
 MIN_FIT = 0.5          # never shrink/condense below half
 SIZE_MATCH = 0.03      # glyph-box size within 3% of the span size: use the span size
+SLANT_MIN = 0.05       # glyphs slanted more than this (tan of the angle) are italicised
 
 
 class TextEditError(Exception):
@@ -53,9 +56,17 @@ class Fit(Enum):
 
 # ================================================================== line model
 
+@dataclass(frozen=True)
+class Deco:
+    """An underline or strikethrough bar drawn with a style's glyphs."""
+    offset: float          # its centre across the line from the baseline (+ below), points
+    thickness: float       # points
+    color: int             # 0xRRGGBB
+
+
 @dataclass
 class Style:
-    """One span of the original line."""
+    """One span of the original line (or a variant of it: formatted, underlined…)."""
     font_name: str
     font_xref: int
     flags: int
@@ -67,6 +78,13 @@ class Style:
     word_spacing: float = 0.0  # extra space after a space (Tw), in points
     encoder: FontEncoder | None = None
     problem: str = ""      # why this font can't be written with
+    render: int = 0        # text render mode (Tr): 0 fill, 1 stroke, 2 both (bold), 3 none
+    stroke_width: float = 0.0   # points, with render 1 or 2
+    slant: float = 0.0     # synthetic italic: tan of the slant angle
+    underline: Deco | None = None
+    strike: Deco | None = None
+    intended: str = ""     # formatting chose this installed font (not a substitute)
+    note: str = ""         # formatting: how the style was made (shown while editing)
 
 
 @dataclass
@@ -89,6 +107,8 @@ class Line:
     all_origins: list[tuple[float, float]]   # every character, whitespace too
     ascent: float = 0.9    # of the first span, as a fraction of the font size
     descent: float = 0.25  # positive, below the baseline
+    # Underline and strikethrough drawings: (objects.Decoration, first glyph, end glyph).
+    decorations: list = field(default_factory=list)
 
     @property
     def text(self) -> str:
@@ -109,6 +129,7 @@ class Plan:
     substitutes: list[str] = field(default_factory=list)  # fallback font names used
     overflow: float = 0.0          # points past the old end of the line (KEEP)
     fit_factor: float = 1.0        # applied with SHRINK / CONDENSE
+    notes: list[str] = field(default_factory=list)   # formatting: fonts chosen, simulated
 
     @property
     def substituted(self) -> bool:
@@ -162,7 +183,85 @@ def read_line(session: DocumentSession, obj: PageObject, raw: dict | None = None
     line = Line(obj.page, origin, direction, glyphs, styles, all_origins,
                 ascent=first.get("ascender", 0.9), descent=-first.get("descender", -0.25))
     _measure(line, raw_line)
+    _read_slants(line, raw_line)
+    _read_render_modes(session, page, line)
+    _read_decorations(line, O.decorations(session, obj.page).get(obj.index, []))
     return line
+
+
+def _variant(line: Line, cache: dict, index: int, **changes) -> int:
+    """Index of a copy of style ``index`` with ``changes`` (added once)."""
+    key = (index, tuple(sorted(changes.items())))
+    if key not in cache:
+        cache[key] = len(line.styles)
+        line.styles.append(dataclasses.replace(line.styles[index], **changes))
+    return cache[key]
+
+
+def _read_render_modes(session: DocumentSession, page: pymupdf.Page, line: Line) -> None:
+    """Glyphs drawn stroked (synthetic bold: fill + stroke), outlined or invisible get a
+    style with that render mode, so rewriting them keeps their look."""
+    modes = session.cached(("render modes", page.number), lambda: _render_modes(page))
+    if not modes:
+        return
+    cache: dict = {}
+    for g in line.glyphs:
+        found = modes.get((round(g.origin[0], 1), round(g.origin[1], 1)))
+        if found is None:
+            continue
+        kinds, width = found
+        filled, stroked = 0 in kinds, 1 in kinds
+        mode = 2 if filled and stroked else 1 if stroked else 0 if filled else 3
+        if mode == 0:
+            continue
+        size = line.styles[g.style].size
+        if mode in (1, 2) and not 0.005 * size <= width <= 0.15 * size:
+            width = STROKE_BOLD * size
+        g.style = _variant(line, cache, g.style, render=mode,
+                           stroke_width=round(width, 4) if mode in (1, 2) else 0.0)
+
+
+STROKE_BOLD = 0.03      # synthetic bold: stroke width in font sizes
+SLANT_ITALIC = 0.2126   # synthetic italic: tan 12°
+
+
+def _render_modes(page: pymupdf.Page) -> dict:
+    """(x, y) of each glyph origin -> ({0 fill, 1 stroke, 3 invisible}, line width), for
+    pages with glyphs that aren't simply filled; empty otherwise."""
+    found: dict = {}
+    special = False
+    try:
+        trace = page.get_texttrace()
+    except Exception:
+        return {}
+    for span in trace:
+        kind = span.get("type", 0)
+        if kind not in (0, 1, 3):
+            continue
+        special |= kind != 0
+        for ch in span.get("chars", ()):
+            key = (round(ch[2][0], 1), round(ch[2][1], 1))
+            kinds, width = found.get(key, (set(), 0.0))
+            kinds = kinds | {kind}
+            if kind == 1:
+                width = float(span.get("linewidth") or 0.0)
+            found[key] = (kinds, width)
+    return found if special else {}
+
+
+def _read_decorations(line: Line, decorations) -> None:
+    """Glyphs under an underline or strikethrough bar get a style that draws it."""
+    cache: dict = {}
+    for deco in decorations:
+        covered = [i for i, g in enumerate(line.glyphs)
+                   if deco.t0 - 0.1 <= g.t + g.width / 2 <= deco.t1 + 0.1]
+        if not covered:
+            continue
+        bar = Deco(round(deco.offset, 4), round(deco.thickness, 4), deco.color)
+        for i in covered:
+            g = line.glyphs[i]
+            g.style = _variant(line, cache, g.style, **{deco.kind: bar})
+        line.decorations.append((deco, covered[0], covered[-1] + 1))
 
 
 def cursor_index(line: Line, point: pymupdf.Point) -> int:
@@ -298,6 +397,43 @@ def _measure(line: Line, raw_line: dict) -> None:
                 g.width = r * adv * style.size + c + (style.word_spacing if g.ch == " " else 0)
 
 
+def _read_slants(line: Line, raw_line: dict) -> None:
+    """Glyphs drawn with a slanted text matrix (synthetic italic) get a style with that
+    slant. MuPDF's glyph boxes span the advance and the font's height; slanting widens
+    them by the height times the slant. (Slanted and upright glyphs of one font can
+    share a span, so this goes glyph by glyph.)"""
+    d = line.direction
+    if min(abs(d.x), abs(d.y)) >= 1e-3:
+        return
+    slants: dict[tuple, float] = {}
+    for index, span in enumerate(raw_line["spans"]):
+        style = line.styles[index]
+        enc = style.encoder
+        if enc is None:
+            continue
+        for c in span["chars"]:
+            adv = enc.advance(c["c"])
+            if adv is None or not (enc.can_draw(c["c"]) or c["c"] == " "):
+                continue
+            box = pymupdf.Rect(c["bbox"])
+            height = _box_height(box, d)
+            if height > 0:   # (spaces too: they lean with the words around them)
+                k = (_box_advance(box, d) - style.hscale * adv * style.size) / height
+                if k > SLANT_MIN:
+                    slants[tuple(c["origin"])] = k
+    if not slants:
+        return
+    by_style: dict[int, list[float]] = {}
+    for g in line.glyphs:
+        if g.origin in slants:
+            by_style.setdefault(g.style, []).append(slants[g.origin])
+    cache: dict = {}
+    for g in line.glyphs:
+        if g.origin in slants:
+            k = round(statistics.median(by_style[g.style]), 4)
+            g.style = _variant(line, cache, g.style, slant=k)
+
+
 def _box_height(box: pymupdf.Rect, d: pymupdf.Point) -> float:
     return abs(box.height * d.x) + abs(box.width * d.y)
 
@@ -354,12 +490,50 @@ class _Out:
 
 
 def plan_edit(session: DocumentSession, obj: PageObject, new_text: str,
-              fit: Fit = Fit.KEEP) -> Plan:
-    """What replacing the text would do (fonts, overflow), without changing anything."""
+              fit: Fit = Fit.KEEP, formats=None) -> Plan:
+    """What replacing the text would do (fonts, overflow), without changing anything.
+
+    ``formats``: one ``formatting.Format`` per character of ``new_text`` (None: keep
+    each character's style)."""
     line = read_line(session, obj)
     _refuse_problems(line)
-    _out, plan, _fallbacks, _removed = _layout(line, new_text, fit)
-    return plan
+    new_text, char_styles = _styled(session, line, new_text, formats)
+    try:
+        return _layout(line, new_text, fit, char_styles=char_styles)[1]
+    except FontError as exc:
+        raise TextEditError(str(exc)) from exc
+
+
+def _styled(session: DocumentSession, line: Line, new_text: str, formats):
+    """The stripped text and, with ``formats``, the style of each of its characters."""
+    if formats is None:
+        return new_text.strip(), None
+    from palimpsest.core import formatting
+    lead = len(new_text) - len(new_text.lstrip())
+    text = new_text.strip()
+    formats = list(formats)[lead:lead + len(text)]
+    old = line.text
+    p = 0
+    while p < min(len(old), len(text)) and old[p] == text[p]:
+        p += 1
+    s = 0
+    while s < min(len(old), len(text)) - p and old[-1 - s] == text[-1 - s]:
+        s += 1
+    glyphs = line.glyphs
+    old_mid_end = len(old) - s
+    inserted = (glyphs[p].style if p < old_mid_end else
+                glyphs[p - 1].style if p > 0 else glyphs[0].style)
+    deriver = formatting.Deriver(session, line)
+    styles = []
+    for j, fmt in enumerate(formats):
+        if j < p:
+            base = glyphs[j].style
+        elif j >= len(text) - s:
+            base = glyphs[j - len(text) + len(old)].style
+        else:
+            base = inserted
+        styles.append(deriver.derive(base, fmt) if fmt is not None else base)
+    return text, styles
 
 
 def _refuse_problems(line: Line) -> None:
@@ -369,20 +543,28 @@ def _refuse_problems(line: Line) -> None:
 
 
 def replace_text(session: DocumentSession, obj: PageObject, new_text: str,
-                 fit: Fit = Fit.KEEP) -> Plan:
-    """Replace the line's text as one undo step. Raises TextEditError."""
-    new_text = new_text.strip()
+                 fit: Fit = Fit.KEEP, formats=None) -> Plan:
+    """Replace the line's text as one undo step. Raises TextEditError.
+
+    ``formats``: one ``formatting.Format`` per character of ``new_text`` (None: keep
+    each character's style)."""
     line = read_line(session, obj)
     _refuse_problems(line)
-    if new_text == line.text:
+    try:
+        new_text, char_styles = _styled(session, line, new_text, formats)
+    except FontError as exc:
+        raise TextEditError(str(exc)) from exc
+    unchanged = char_styles is None or char_styles == [g.style for g in line.glyphs]
+    if new_text == line.text and unchanged:
         return Plan()
     if not new_text and not line.text:
         return Plan()
     try:
-        with session.edit("Edit text") as doc:
+        with session.edit("Edit text" if new_text != line.text else "Format text") as doc:
             page = doc[obj.page]
-            out, plan, fallbacks, removed = _layout(line, new_text, fit)
-            before = _remove(page, removed)
+            out, plan, fallbacks, removed, shapes = _layout(line, new_text, fit,
+                                                            char_styles=char_styles)
+            before = _remove(page, removed, shapes, after=line.glyphs[-1].origin)
             _write(doc, page, line, out, fallbacks, before)
             _verify(page, line, new_text)
     except FontError as exc:
@@ -390,35 +572,50 @@ def replace_text(session: DocumentSession, obj: PageObject, new_text: str,
     return plan
 
 
-def _layout(line: Line, new_text: str, fit: Fit, keep_start: bool = True):
-    """Glyphs to write for ``new_text``.
+def _layout(line: Line, new_text: str, fit: Fit, keep_start: bool = True,
+            char_styles: list[int] | None = None):
+    """Glyphs to write for ``new_text``: (outs, plan, fallback fonts, glyph origins to
+    remove, decoration drawings to remove).
 
     With ``keep_start`` the unchanged start of the line stays in the page as it is;
     otherwise it is rewritten too (at its exact positions), so that a fit can
-    rescale the whole line evenly.
+    rescale the whole line evenly. ``char_styles``: the style of each character of
+    ``new_text`` (default: as the characters they replace).
     """
     old = line.text
     new = new_text.strip()
+    glyphs = line.glyphs
+    cs_ = char_styles
+
+    def same(i: int, j: int) -> bool:   # old character i is new character j
+        return old[i] == new[j] and (cs_ is None or cs_[j] == glyphs[i].style)
+
     p = 0
-    while p < min(len(old), len(new)) and old[p] == new[p]:
+    while p < min(len(old), len(new)) and same(p, p):
         p += 1
     kept = p          # glyphs left in the page
     if not keep_start:
         kept = 0
     s = 0
-    while s < min(len(old), len(new)) - p and old[-1 - s] == new[-1 - s]:
+    while s < min(len(old), len(new)) - p and same(len(old) - 1 - s, len(new) - 1 - s):
         s += 1
     old_mid_end = len(old) - s
     new_mid = new[p:len(new) - s]
+    # An underline under kept and rewritten glyphs is redrawn whole.
+    moved = True
+    while moved:
+        moved = False
+        for _deco, i0, i1 in line.decorations:
+            if i0 < kept < i1:
+                kept, moved = i0, True
+    shapes = [deco.shape for deco, _i0, i1 in line.decorations if i1 > kept]
 
-    glyphs = line.glyphs
     if p < len(glyphs):
         t0, n0 = glyphs[p].t, glyphs[p].n
     else:
         t0, n0 = line.end(), glyphs[-1].n
     style_index = (glyphs[p].style if p < old_mid_end else
                    glyphs[p - 1].style if p > 0 else glyphs[0].style)
-    style = line.styles[style_index]
 
     plan = Plan()
     fallbacks: dict[int, str] = {}   # style -> characters needing a fallback font
@@ -430,18 +627,14 @@ def _layout(line: Line, new_text: str, fit: Fit, keep_start: bool = True):
         if enc is None:
             fallbacks[g.style] = fallbacks.get(g.style, "") + g.ch
         out.append(_Out(g.ch, g.t, g.n, g.style, enc, st.size, st.hscale))
-    family = _family(style)
-    relatives = [st.encoder for st in line.styles
-                 if st.encoder is not None and st is not style and _family(st) == family]
-    relatives.sort(key=lambda e: e.substitute)   # originals first
-    own_is_stand_in = style.encoder is not None and style.encoder.substitute
     t = t0
-    for ch in new_mid:
-        enc = style.encoder
-        if own_is_stand_in:
-            enc = next((r for r in relatives if not r.substitute and r.can_draw(ch)), enc)
-        if enc is None or not enc.can_draw(ch):
-            enc = next((r for r in relatives if r.can_draw(ch)), enc)
+    for j, ch in enumerate(new_mid):
+        if cs_ is not None:
+            style_index = cs_[p + j]
+        style = line.styles[style_index]
+        enc = _encoder_for(line, style_index, ch)
+        if enc is None and ch == " ":
+            enc = style.encoder
         drawable = enc is not None and (enc.can_draw(ch) or ch == " ")
         if not drawable:
             fallbacks[style_index] = fallbacks.get(style_index, "") + ch
@@ -469,7 +662,7 @@ def _layout(line: Line, new_text: str, fit: Fit, keep_start: bool = True):
     old_end = line.end()
     new_end = old_end + delta
     if delta > 0.5 and fit is not Fit.KEEP and keep_start and kept > 0:
-        return _layout(line, new_text, fit, keep_start=False)
+        return _layout(line, new_text, fit, keep_start=False, char_styles=char_styles)
     if delta > 0.5:
         if fit is Fit.KEEP:
             plan.overflow = delta
@@ -488,7 +681,18 @@ def _layout(line: Line, new_text: str, fit: Fit, keep_start: bool = True):
 
     resolved = _resolve_fallbacks(line, fallbacks, plan.substitutes)
     removed = line.all_origins[_origin_index(line, kept):]
-    return out, plan, resolved, removed
+    plan.notes = style_notes(line, out)
+    return out, plan, resolved, removed, shapes
+
+
+def style_notes(line: Line, out: list[_Out]) -> list[str]:
+    """What formatting did, once each (for the editor's info label)."""
+    notes: list[str] = []
+    for o in out:
+        note = line.styles[o.style].note
+        if note and note not in notes:
+            notes.append(note)
+    return notes
 
 
 def _resolve_fallbacks(line: Line, fallbacks: dict[int, str],
@@ -503,7 +707,7 @@ def _resolve_fallbacks(line: Line, fallbacks: dict[int, str],
             raise TextEditError(f"No installed font can draw “{missing}”.")
         resolved[index] = choice
         for fb in choice.values():
-            if fb.display not in substitutes:
+            if fb.display not in substitutes and fb.display != st.intended:
                 substitutes.append(fb.display)
     return resolved
 
@@ -562,14 +766,21 @@ def _origin_index(line: Line, p: int) -> int:
 
 
 def _fallback_advance(style: Style, ch: str) -> float:
-    fb = fonts.fallback_font(style.font_name, style.flags, ch)
+    """Advance of ``ch`` in the fallback font, as the PDF will record it (embedded fonts
+    get widths in whole 1/1000 units, truncated: laying out with the same value keeps
+    the positions exact)."""
+    fb = fonts.fallback_font(_original_name(style), style.flags, ch)
     if fb is not None:
         if fb.base14:
-            return fonts.base14_font(fb.base14).glyph_advance(ord(ch))
+            return _thousandths(fonts.base14_font(fb.base14).glyph_advance(ord(ch)))
         font = fonts._font_file(fb.path, fb.index)
         if font is not None:
-            return font.glyph_advance(ord(ch))
+            return _thousandths(font.glyph_advance(ord(ch)))
     return 0.5
+
+
+def _thousandths(advance: float) -> float:
+    return math.floor(round(advance * 1000, 3)) / 1000   # (0.5559999 is 556)
 
 
 def _verify(page: pymupdf.Page, line: Line, expected: str) -> None:
@@ -606,11 +817,16 @@ def _verify(page: pymupdf.Page, line: Line, expected: str) -> None:
                             "this font, so nothing was changed.")
 
 
-def _remove(page: pymupdf.Page, origins: list[tuple[float, float]]) -> int | None:
-    """Remove glyphs at ``origins``; returns how many glyphs come before them in the
-    content (to put the new text in the same place), or None if unknown."""
+def _remove(page: pymupdf.Page, origins: list[tuple[float, float]],
+            shapes=(), after: tuple[float, float] | None = None) -> int | None:
+    """Remove glyphs at ``origins`` and the drawings ``shapes`` (underlines); returns how
+    many glyphs come before them in the content (to put the new text in the same
+    place), or None if unknown. With no glyphs to remove, the place is just after the
+    glyph at ``after`` (text appended to a line)."""
     if not origins:
-        return None
+        if shapes:
+            _remove_shapes(page, shapes)
+        return _count_through(page, after) if after is not None else None
     targets = PointSet(origins)
     seen = 0
     first: list[int] = []
@@ -623,12 +839,38 @@ def _remove(page: pymupdf.Page, origins: list[tuple[float, float]]) -> int | Non
         seen += 1
         return hit
 
-    result = filter_page(page, glyph=glyph)
+    boxes = [box for shape in shapes for box in O._path_boxes(shape)]
+    path = (lambda r, _k: any(O._close(tuple(r), b, O.PATH_TOLERANCE) for b in boxes)) \
+        if boxes else None
+    result = filter_page(page, glyph=glyph, path=path)
     visible = sum(1 for o in origins)  # whitespace may be implied by MuPDF, not drawn
     if result.glyphs == 0 and visible:
         raise TextEditError("The text could not be located in the page content, so "
                             "nothing was changed.")
     return first[0] if first else None
+
+
+def _count_through(page: pymupdf.Page, origin: tuple[float, float]) -> int | None:
+    """How many glyphs the content draws up to and including the one at ``origin``."""
+    target = PointSet([origin])
+    seen = 0
+    found: list[int] = []
+
+    def glyph(o: pymupdf.Point) -> bool:
+        nonlocal seen
+        seen += 1
+        if not found and (o.x, o.y) in target:
+            found.append(seen)
+        return False
+
+    filter_page(page, glyph=glyph, dry_run=True)
+    return found[0] if found else None
+
+
+def _remove_shapes(page: pymupdf.Page, shapes) -> None:
+    boxes = [box for shape in shapes for box in O._path_boxes(shape)]
+    filter_page(page, path=lambda r, _k: any(O._close(tuple(r), b, O.PATH_TOLERANCE)
+                                             for b in boxes))
 
 
 def _write(doc: pymupdf.Document, page: pymupdf.Page, line: Line, out: list[_Out],
@@ -695,7 +937,8 @@ def _content(doc: pymupdf.Document, page: pymupdf.Page, line: Line, out: list[_O
     for o in out:
         st = line.styles[o.style]
         key = (o.encoder.xref, round(o.size, 4), round(o.hscale, 4), st.color, st.alpha,
-               round(st.spacing, 4), round(st.word_spacing, 4), round(o.n, 2))
+               round(st.spacing, 4), round(st.word_spacing, 4), round(o.n, 2),
+               st.render, round(st.stroke_width, 4), round(st.slant, 4))
         if runs and runs[-1][0]._key == key:  # type: ignore[attr-defined]
             runs[-1].append(o)
         else:
@@ -714,6 +957,13 @@ def _content(doc: pymupdf.Document, page: pymupdf.Page, line: Line, out: list[_O
         if st.alpha < 255:
             gs = _alpha_state(doc, page, st.alpha)
             parts.append(f"/{gs} gs")
+        # Text state the insertion point may have set otherwise (an invisible OCR
+        # layer, a superscript's rise).
+        parts.append(f"{st.render} Tr 0 Ts")
+        if st.render:
+            if st.render in (1, 2):
+                parts.append(f"{_num(st.stroke_width or STROKE_BOLD * first.size)} w "
+                             f"{_num(r / 255)} {_num(g / 255)} {_num(bl / 255)} RG")
         origin = line.point(drawn[0].t, drawn[0].n) * to_pdf
         parts.append("BT")
         parts.append(f"/{names[first.encoder.xref]} {_num(first.size)} Tf")
@@ -724,7 +974,8 @@ def _content(doc: pymupdf.Document, page: pymupdf.Page, line: Line, out: list[_O
         tw = st.word_spacing / st.hscale if simple_space else 0.0
         parts.append(f"{_num(tc)} Tc {_num(tw)} Tw")
         parts.append(f"{_num(r / 255)} {_num(g / 255)} {_num(bl / 255)} rg")
-        parts.append(f"{_num(ux)} {_num(uy)} {_num(vx)} {_num(vy)} "
+        k = st.slant
+        parts.append(f"{_num(ux)} {_num(uy)} {_num(vx + k * ux)} {_num(vy + k * uy)} "
                      f"{_num(origin.x)} {_num(origin.y)} Tm")
         items: list[str] = []
         for i, o in enumerate(drawn):
@@ -739,7 +990,43 @@ def _content(doc: pymupdf.Document, page: pymupdf.Page, line: Line, out: list[_O
         parts.append("[" + " ".join(items) + "] TJ")
         parts.append("ET")
         parts.append("Q")
+    parts += _decoration_paths(line, out, to_pdf)
     return ("\n".join(parts) + "\n").encode("latin-1")
+
+
+def _decoration_paths(line: Line, out: list[_Out], to_pdf: pymupdf.Matrix) -> list[str]:
+    """Filled bars for the underlined and struck-through glyphs, one per stretch of
+    consecutive glyphs on one baseline with the same bar."""
+    parts: list[str] = []
+    for kind in ("underline", "strike"):
+        bars: list[list] = []          # [deco, t0, t1, n]
+        for o in out:
+            deco = getattr(line.styles[o.style], kind)
+            if deco is None:
+                bars.append(None)
+                continue
+            adv = (o.encoder.advance(o.ch) or 0) * o.size * o.hscale if o.encoder else 0.0
+            last = bars[-1] if bars else None
+            if last is not None and last[0] == deco and abs(o.n - last[3]) < 0.5 * o.size \
+                    and o.t >= last[1]:
+                last[2] = max(last[2], o.t + adv)
+                last[3] = max(last[3], o.n)      # the baseline, not a superscript's
+            else:
+                bars.append([deco, o.t, o.t + adv, o.n])
+        for bar in bars:
+            if bar is None or bar[2] - bar[1] <= 0:
+                continue
+            deco, t0, t1, n = bar
+            centre, half = n + deco.offset, deco.thickness / 2
+            corners = [line.point(t, c) * to_pdf for t, c in (
+                (t0, centre - half), (t1, centre - half), (t1, centre + half),
+                (t0, centre + half))]
+            r, g, b = (deco.color >> 16) & 255, (deco.color >> 8) & 255, deco.color & 255
+            path = " ".join(f"{_num(c.x)} {_num(c.y)} {op}"
+                            for c, op in zip(corners, ("m", "l", "l", "l")))
+            parts.append(f"q {_num(r / 255)} {_num(g / 255)} {_num(b / 255)} rg "
+                         f"{path} h f Q")
+    return parts
 
 
 def _space_less(line: Line, o: _Out) -> FontEncoder:

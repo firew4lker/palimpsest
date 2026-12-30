@@ -81,9 +81,11 @@ class Paragraph:
 class ParagraphPlan:
     """What an edit would do; shown while typing."""
     substitutes: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)   # formatting: fonts chosen, simulated
     old_lines: int = 0
     new_lines: int = 0
     rewritten: int = 0             # lines removed and written again
+    starts: list[tuple[float, float]] = field(default_factory=list)  # each line's start
 
     @property
     def substituted(self) -> bool:
@@ -126,7 +128,12 @@ def _geometry(raw: dict) -> list[_Geo]:
             last = visible[-1]
             box = pymupdf.Rect(last["bbox"])
             t1 = along(last) + abs(box.width * d.x) + abs(box.height * d.y)
-            size = max(span["size"] for span in line["spans"])
+            # The size most of the line is in (a larger word doesn't make it a heading).
+            sizes: dict[float, int] = {}
+            for span in line["spans"]:
+                count = sum(1 for c in span["chars"] if not c["c"].isspace())
+                sizes[round(span["size"], 2)] = sizes.get(round(span["size"], 2), 0) + count
+            size = max(sizes, key=lambda k: (sizes[k], k))
             first_word = t1 - along(visible[0])
             started = False
             for c in chars:
@@ -208,6 +215,7 @@ def _group(session: DocumentSession, obj: PageObject, raw: dict):
         raise TextEditError("The text has changed; select it again.")
     group = [geos[obj.index]]
     unused = [g for g in geos if g.index != obj.index]
+    hints = _width_hints(session.doc, session.doc[obj.page])
     for below in (True, False):
         while True:
             edge = group[-1] if below else group[0]
@@ -222,7 +230,7 @@ def _group(session: DocumentSession, obj: PageObject, raw: dict):
             if not overlapping:
                 break
             nearest = min(overlapping, key=lambda g: abs(g.t0 - edge.t0))
-            if not _accepts(group, nearest, below):
+            if not (_linked(hints, edge, nearest) or _accepts(group, nearest, below)):
                 break
             unused.remove(nearest)
             group = group + [nearest] if below else [nearest] + group
@@ -277,6 +285,9 @@ def read_paragraph(session: DocumentSession, obj: PageObject) -> Paragraph:
         all_origins += line.all_origins
     merged = Line(obj.page, first.origin, d, glyphs, styles, all_origins,
                   ascent=first.ascent, descent=first.descent)
+    for k, line in enumerate(lines):
+        for deco, i0, i1 in line.decorations:
+            merged.decorations.append((deco, i0 + offsets[k], i1 + offsets[k]))
 
     tol = EDGE_TOLERANCE + 0.05 * geos[0].size
     modes = _modes(geos, tol) if len(geos) > 1 else {"left"}
@@ -305,7 +316,7 @@ def read_paragraph(session: DocumentSession, obj: PageObject) -> Paragraph:
         # line may have got shorter since).
         anchor = merged.point(left, baselines[0])
         for hint in _width_hints(session.doc, page):
-            x, y, dx, dy, width = hint
+            x, y, dx, dy, width = hint[:5]
             if abs(x - anchor.x) < 1 and abs(y - anchor.y) < 1 and \
                     abs(dx - d.x) < 1e-3 and abs(dy - d.y) < 1e-3:
                 right = max(right, left + width)
@@ -321,18 +332,35 @@ def _width_hints(doc: pymupdf.Document, page: pymupdf.Page) -> list[list[float]]
         return []
     try:
         hints = json.loads(value)
-        return [h for h in hints if isinstance(h, list) and len(h) == 5]
+        return [h for h in hints if isinstance(h, list) and len(h) in (5, 6)]
     except (ValueError, TypeError):
         return []
 
 
-def _remember_width(doc: pymupdf.Document, page: pymupdf.Page, para: Paragraph) -> None:
+def _linked(hints, a: _Geo, b: _Geo) -> bool:
+    """Whether lines ``a`` and ``b`` start where we wrote two lines of one paragraph
+    (its lines may then differ more than paragraphs usually do: a larger word)."""
+    def near(point, geo):
+        return abs(point[0] - geo.origin.x) < 0.6 and abs(point[1] - geo.origin.y) < 0.6
+    for hint in hints:
+        if len(hint) == 6 and isinstance(hint[5], list):
+            points = [pt for pt in hint[5] if isinstance(pt, list) and len(pt) == 2]
+            if any(near(pt, a) for pt in points) and any(near(pt, b) for pt in points):
+                return True
+    return False
+
+
+def _remember_width(doc: pymupdf.Document, page: pymupdf.Page, para: Paragraph,
+                    starts=()) -> None:
+    """Record the paragraph's width (it keeps it when its longest line gets shorter)
+    and where its lines start (it stays one paragraph if their spacing changed)."""
     anchor = para.merged.point(para.left, para.baselines[0])
     d = para.merged.direction
     hints = [h for h in _width_hints(doc, page)
              if not (abs(h[0] - anchor.x) < 1 and abs(h[1] - anchor.y) < 1)]
     hints.append([round(anchor.x, 3), round(anchor.y, 3), round(d.x, 6), round(d.y, 6),
-                  round(para.right - para.left, 3)])
+                  round(para.right - para.left, 3),
+                  [[round(x, 2), round(y, 2)] for x, y in starts]])
     doc.xref_set_key(page.xref, WIDTH_KEY, pymupdf.get_pdf_str(json.dumps(hints[-200:])))
 
 
@@ -444,11 +472,40 @@ def _wrap(para: Paragraph, chars: list[_Char], widths: list[float]) -> list[_New
     return lines
 
 
-def _layout(para: Paragraph, new_text: str):
-    """(outs, removed origins, fallbacks, plan, written lines for verification)."""
+def _normalize(new_text: str, formats=None):
+    """Each hard line stripped; ``formats`` (one per character) kept in step."""
+    text = new_text.replace("\r", "")
+    if formats is None:
+        return "\n".join(part.strip() for part in text.split("\n")), None
+    kept = [f for ch, f in zip(new_text, formats) if ch != "\r"]
+    out_text, out_formats, start = [], [], 0
+    for part in text.split("\n"):
+        fmts = kept[start:start + len(part)]
+        start += len(part) + 1
+        lead = len(part) - len(part.lstrip())
+        body = part.strip()
+        out_text.append(body)
+        out_formats.append(fmts[lead:lead + len(body)])
+    flat: list = []
+    for k, fmts in enumerate(out_formats):
+        if k:
+            flat.append(None)       # the line break
+        flat += fmts
+    return "\n".join(out_text), flat
+
+
+def _layout(para: Paragraph, new_text: str, formats=None, session=None):
+    """(outs, removed origins, fallbacks, plan, written lines for verification, removed
+    decoration drawings)."""
     merged = para.merged
-    new_text = "\n".join(part.strip() for part in new_text.replace("\r", "").split("\n"))
+    new_text, formats = _normalize(new_text, formats)
     chars = _map_styles(para, new_text)
+    if formats is not None and session is not None:
+        from palimpsest.core.formatting import Deriver
+        deriver = Deriver(session, merged)
+        for c, fmt in zip(chars, formats):
+            if fmt is not None and c.ch != "\n":
+                c.style = deriver.derive(c.style, fmt)
     encoders = [TE._encoder_for(merged, c.style, c.ch) if c.ch != "\n" else None
                 for c in chars]
     widths = [TE._natural_advance(merged, c.style, enc, c.ch) if c.ch != "\n" else 0.0
@@ -472,15 +529,23 @@ def _layout(para: Paragraph, new_text: str):
             lo = para.offsets[k]
             hi = para.offsets[k + 1] if k + 1 < len(para.offsets) else len(merged.glyphs)
             if [c.source for c in nl.chars] == list(range(lo, hi)) and \
-                    [c.ch for c in nl.chars] == [g.ch for g in merged.glyphs[lo:hi]]:
+                    [c.ch for c in nl.chars] == [g.ch for g in merged.glyphs[lo:hi]] and \
+                    [c.style for c in nl.chars] == [g.style for g in merged.glyphs[lo:hi]]:
                 kept_lines.add(k)
+    baselines = _baselines(para, new_lines)
+    kept_lines = {k for k in kept_lines if abs(baselines[k] - para.baselines[k]) < 0.01}
+    shapes = []
     for k, line in enumerate(para.lines):
         if k not in kept_lines:
             removed += line.all_origins
+            shapes += [deco.shape for deco, _i0, _i1 in line.decorations]
     if not removed:
-        return [], [], {}, plan, []
+        return [], [], {}, plan, [], []
 
     for k, nl in enumerate(new_lines):
+        if k in kept_lines:
+            point = merged.point(para.starts[k], para.baselines[k])
+            plan.starts.append((point.x, point.y))
         if k in kept_lines or not nl.chars:
             continue
         plan.rewritten += 1
@@ -501,10 +566,9 @@ def _layout(para: Paragraph, new_text: str):
             room = para.right - start
             if spaces and natural < room:
                 extra = (room - natural) / spaces
-        if k < len(para.baselines):
-            n = para.baselines[k]
-        else:
-            n = para.baselines[-1] + (k - len(para.baselines) + 1) * para.pitch
+        n = baselines[k]
+        point = merged.point(start, n)
+        plan.starts.append((point.x, point.y))
         t = start
         for c, i in zip(nl.chars, ids):
             enc = encoders[i]
@@ -517,36 +581,68 @@ def _layout(para: Paragraph, new_text: str):
                      [merged.styles[c.style] for c in nl.chars], [])
         written.append((check, "".join(c.ch for c in nl.chars)))
     resolved = TE._resolve_fallbacks(merged, fallbacks, plan.substitutes)
-    return outs, removed, resolved, plan, written
+    plan.notes = TE.style_notes(merged, outs)
+    return outs, removed, resolved, plan, written, shapes
+
+
+def _baselines(para: Paragraph, new_lines: list[_NewLine]) -> list[float]:
+    """Where each new line goes: the old baselines, then one pitch apart. A line with
+    text taller than the paragraph's moves down (with the lines after it) by as much as
+    the taller letters don't fit in the space between the lines."""
+    merged = para.merged
+    styles = merged.styles
+    normal = sorted(styles[g.style].size for g in merged.glyphs)[len(merged.glyphs) // 2]
+    ascent = max(0.7, min(1.0, merged.ascent))
+    slack = max(0.0, para.pitch - (ascent + max(0.2, merged.descent)) * normal)
+    result: list[float] = []
+    shift = 0.0
+    for k, nl in enumerate(new_lines):
+        size = max((styles[c.style].size for c in nl.chars), default=normal)
+        if k == 0:
+            result.append(para.baselines[0])
+            continue
+        shift += max(0.0, (size - normal) * ascent - slack)
+        if k < len(para.baselines):
+            result.append(para.baselines[k] + shift)
+        else:
+            gap = para.pitch + max(0.0, (size - normal) * ascent - slack)
+            result.append(result[-1] + gap)
+    return result
 
 
 # ================================================================== editing
 
-def plan_paragraph_edit(para: Paragraph, new_text: str) -> ParagraphPlan:
-    """What replacing the paragraph's text would do, without changing anything."""
+def plan_paragraph_edit(para: Paragraph, new_text: str, formats=None,
+                        session: DocumentSession | None = None) -> ParagraphPlan:
+    """What replacing the paragraph's text would do, without changing anything.
+
+    ``formats``: one ``formatting.Format`` per character of ``new_text`` (None for line
+    breaks), applied with ``session``."""
     try:
-        return _layout(para, new_text)[3]
+        return _layout(para, new_text, formats, session)[3]
     except FontError as exc:
         raise TextEditError(str(exc)) from exc
 
 
 def replace_paragraph(session: DocumentSession, obj: PageObject,
-                      new_text: str) -> ParagraphPlan:
+                      new_text: str, formats=None) -> ParagraphPlan:
     """Replace the text of ``obj``'s paragraph and wrap it again, as one undo step.
-    Raises TextEditError (nothing changed)."""
+    Raises TextEditError (nothing changed). ``formats``: as for plan_paragraph_edit."""
     para = read_paragraph(session, obj)
-    if _normal(new_text) == _normal(para.text):
+    if formats is None and _normal(new_text) == _normal(para.text):
         return ParagraphPlan(old_lines=len(para.lines), new_lines=len(para.lines))
     try:
-        outs, removed, fallbacks, plan, written = _layout(para, new_text)
+        outs, removed, fallbacks, plan, written, shapes = _layout(para, new_text, formats,
+                                                                  session)
         if not removed:
             return plan
-        with session.edit("Edit paragraph") as doc:
+        label = "Edit paragraph" if _normal(new_text) != _normal(para.text) \
+            else "Format paragraph"
+        with session.edit(label) as doc:
             page = doc[para.page]
-            before = TE._remove(page, removed)
+            before = TE._remove(page, removed, shapes)
             TE._write(doc, page, para.merged, outs, fallbacks, before)
-            if para.align is not Align.CENTER:
-                _remember_width(doc, page, para)
+            _remember_width(doc, page, para, plan.starts)
             for check, expected in written:
                 TE._verify(page, check, expected)
     except FontError as exc:

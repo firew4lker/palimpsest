@@ -568,46 +568,56 @@ the guide. This plan describes the design.
   image selected on the stamp, the explanation shown, the notice bar visible. The
   rebuilt AppImage passes `--self-test`.
 
-### Phase 8 — Text formatting (G10)
-Change the style of selected text in the line and paragraph editors. Groundwork that
-exists: edits are written run by run (`text_edit._write` with a merged Line of styled
-spans); paragraph editing already keeps per-character styles; fallback fonts show how to
-find an installed font with `fc-match` and embed it (`fonts.py` encoders).
+### Phase 8 — Text formatting (G10) ✔ done
+Bold, italic, font, size, colour, underline and strikethrough of selected text in the
+line and paragraph editors.
 
-Steps, in order (each usable on its own):
-1. **Formatting in the editors:** the line and paragraph overlays (QTextEdit, now in
-   plain-text mode) keep per-character formats. A small toolbar over the editor (B, I, U,
-   font, size, colour) and Ctrl+B / Ctrl+I / Ctrl+U. The text's current styles are shown
-   when the editor opens; only changed ranges become new runs.
-2. **Colour:** the run's fill colour (`rg`/`g`/`k` before the text), in the colour space
-   the original used where possible.
-3. **Simulated bold and italic:** bold as fill + stroke (`2 Tr` with a line width
-   relative to the size), italic as a slanted text matrix (about 12°). Works with any
-   font, including subsets, and needs no new font. Advances stay the font's own; the
-   stroke widens the look only.
-4. **Real bold and italic:** use the document's own bold/italic variant of the family when
-   it covers every character; otherwise the installed variant (`fc-match family:bold`),
-   embedded like a fallback font; otherwise step 3. The status line says which was used.
-5. **Font and size:** a font picker (installed fonts, with the document's fonts first) and
-   a size field. Wider or narrower text uses the existing "edited text is longer" modes
-   on a line, and re-wraps in a paragraph; larger sizes can raise the line pitch.
-6. **Underline and strikethrough:** drawn as a line under or through the run, in its
-   colour, with a thickness and position from the font's metrics (`post` table). The line
-   is tied to its text (a marked-content group), so moving, editing and deleting the text
-   bring it along.
+- **Editors:** both overlays are rich-text QTextEdits with a per-character `Format`
+  (`core/formatting.py`), shown from the text's own styles when they open. A format bar
+  above the editor (font, size, B/I/U/S, colour) and a Format menu with Ctrl+B / Ctrl+I /
+  Ctrl+U; the editors trigger the menu's actions themselves (they sit in graphics proxies,
+  out of reach of window shortcuts), so changed shortcuts work there too. Typed text
+  continues the format before it; only changed characters are rewritten.
+- **Faces:** `formatting.Deriver` makes variant styles in this order: a font on the page
+  with the family and face, the installed face (`fonts.variant_font`, a strict fc-list
+  match) or the standard base14 face for Helvetica/Times/Courier, otherwise the nearest
+  face with the rest simulated. Simulated bold is fill+stroke (`2 Tr`, line width 0.03 ×
+  size), simulated italic a slanted text matrix (0.2126 ≈ 12°). The editor label names
+  the face used ("DejaVu Sans Bold (installed)", "bold simulated", …).
+- **Size:** a line keeps its baseline; in a paragraph larger text re-wraps and pushes its
+  line and the lines after it down by as much as the taller letters need. Paragraph width
+  hints now also record where each line starts, so a paragraph with one larger line is
+  still found as one paragraph.
+- **Underline and strikethrough:** drawn as filled bars in the text's colour (position and
+  thickness relative to the size). Underlines are found geometrically
+  (`objects.find_decorations`: a thin axis-aligned bar under or through a line's text,
+  not much longer than it), not with a marked-content group, so underlines written by
+  other programs are found too. They're attached to their TEXT object (`decorations`), so
+  they move, copy and delete with it, and aren't listed as drawings. Editing removes them
+  and draws them again from the styles, extended over inserted text.
+- **Existing fakes are kept:** render modes are read from MuPDF's texttrace (fill+stroke
+  bold, invisible OCR layers), slant from widened glyph boxes, glyph by glyph (MuPDF
+  merges slanted and upright text of one font into one span). Edited text in such lines
+  keeps them; text appended to a line goes right after its last glyph in the content
+  stream, so it inherits nothing from later content.
+- Fixed on the way: embedded fallback fonts' truncated `/W` widths (e.g. 0.5559999 became
+  555, not 556), which left a 0.01 pt drift after a format and revert.
 
-Acceptance criteria:
-- ✅ Bold, italic, colour, font and size can be applied to part of a line and part of a
-  paragraph, then undone. Text outside the selection renders pixel-identically.
-- ✅ Extracted text is unchanged by formatting, and formatted text can be edited, moved,
-  copied and formatted again.
-- ✅ Real bold is used when the document has it with every character, the installed
-  variant otherwise, and simulated bold when neither exists (tested on a subset font).
-- ✅ Underlines follow their text when it moves, re-wraps or is deleted.
-- ✅ Saved files pass `qpdf --check`; tried on LibreOffice and Word output.
+- ✅ 422 tests pass (`test_formatting.py`, `test_formatting_ui.py`, a `text_styles`
+  fixture with underline and strike bars, fill+stroke and invisible text, a slanted
+  matrix, a table rule under a cell and an embedded font no system has). Bold, italic,
+  colour, size, underline, strike, font change and all of them together read back
+  exactly and revert pixel-identically, on a standard font and on a subset font.
+  Simulated bold and italic on the unknown font, the document's own Helvetica-Bold, the
+  installed DejaVu Sans Bold and the standard Times-Bold are each chosen where expected.
+  Underlines move, copy and delete with their text; faked styles survive edits; the
+  paragraph editor formats, re-wraps and pushes lines down. Saved files pass
+  `qpdf --check`; the AppImage self-test includes a format step.
 
 Limits: text in images (scans) can't be formatted; a document's subset font may lack
-characters, so a formatted word may use an installed font instead.
+characters, so a formatted word may use an installed font instead; underlines drawn some
+other way than a bar (a dashed stroke) aren't recognised; the editors show the text in a
+similar installed font, so spacing there is approximate.
 
 ## 6. Testing strategy
 - **Unit tests** on `core/` against generated fixtures, with no GUI.

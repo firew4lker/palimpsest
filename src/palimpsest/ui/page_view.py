@@ -594,8 +594,10 @@ class PageView(QGraphicsView):
         self.finish_text_edit()
         self._set_hover(None)
         page = self._session.doc[obj.page]
-        overlay = TextOverlay(line, page, self._items[obj.page], cursor)
+        overlay = TextOverlay(line, page, self._items[obj.page], cursor,
+                              self._families(obj.page))
         overlay.show_info = self.show_edit_info
+        overlay.editor.format_actions = self.format_actions
         self._text_overlay = overlay
         for item in self._selection_items:
             item.setVisible(False)  # the editor shows what is being edited
@@ -608,14 +610,27 @@ class PageView(QGraphicsView):
         self.finish_text_edit()
         self._set_hover(None)
         page = self._session.doc[obj.page]
-        overlay = ParagraphOverlay(para, page, self._items[obj.page], cursor)
+        overlay = ParagraphOverlay(para, page, self._items[obj.page], cursor,
+                                   self._families(obj.page))
         overlay.show_info = self.show_edit_info
+        overlay.editor.format_actions = self.format_actions
         self._text_overlay = overlay
         for item in self._selection_items:
             item.setVisible(False)
         self.ensureVisible(overlay.mapRectToScene(overlay.childrenBoundingRect()), 40, 40)
         overlay.focus()
         return overlay
+
+    show_format_bar = True
+    format_actions: list = []     # the window's Format actions, for keys in the editors
+
+    def _families(self, index: int):
+        """(fonts of the page, installed fonts) for the formatting bar; None: no bar."""
+        if not self.show_format_bar:
+            return None
+        from palimpsest.core import fonts, formatting
+        return (formatting.document_families(self._session, index),
+                list(fonts.installed_families()))
 
     def finish_text_edit(self) -> None:
         """Remove the editor (the caller has taken its text)."""

@@ -47,14 +47,15 @@ on an existing page, instead of making a new one**.
 8. [Cut, copy and paste](#cut-copy-and-paste)
 9. [Editing text](#editing-text)
 10. [Editing paragraphs](#editing-paragraphs)
-11. [Removing watermarks](#removing-watermarks)
-12. [Undo, saving and encrypted files](#undo-saving-and-encrypted-files)
-13. [Preferences](#preferences)
-14. [Keyboard shortcuts](#keyboard-shortcuts)
-15. [Command line](#command-line)
-16. [Troubleshooting](#troubleshooting)
-17. [Limitations](#limitations)
-18. [License](#license)
+11. [Formatting text](#formatting-text)
+12. [Removing watermarks](#removing-watermarks)
+13. [Undo, saving and encrypted files](#undo-saving-and-encrypted-files)
+14. [Preferences](#preferences)
+15. [Keyboard shortcuts](#keyboard-shortcuts)
+16. [Command line](#command-line)
+17. [Troubleshooting](#troubleshooting)
+18. [Limitations](#limitations)
+19. [License](#license)
 
 ## Installing
 
@@ -280,6 +281,39 @@ spaced, sharing a left or right edge or a centre line. A line that ends early, w
 for the next line's first word, ends a paragraph. If the editor shows more or fewer lines
 than you expected, press Esc; nothing changes.
 
+## Formatting text
+
+While a line or paragraph editor is open, a small format bar sits above it: the font, the
+size, **B** (bold), *I* (italic), U (underline), S (strikethrough) and the text colour. It
+shows the format of the text at the cursor, including the styles the document already
+has.
+
+- Select some text and click a button, or use the **Format** menu: Bold (**Ctrl+B**),
+  Italic (**Ctrl+I**), Underline (**Ctrl+U**), Strikethrough and Text Colour. With
+  nothing selected, the change applies to what you type next.
+- Pick a font from the list (the fonts of this page come first, then the installed ones)
+  or type a size. Text you type continues the format of the character before it.
+- Apply as usual (Enter, Ctrl+Enter in a paragraph, or a click elsewhere). The undo step
+  is called **Format text** or **Format paragraph** when only the format changed.
+
+Which font a style uses, in this order:
+
+1. a font already on the page with that family and face, such as the document's own
+   Helvetica-Bold;
+2. the installed face (the label says **DejaVu Sans Bold (installed)**) or, for
+   Helvetica, Times and Courier, the standard PDF face (**Times-Bold (standard font)**);
+3. if neither exists, the nearest face with the missing part **simulated**: bold as an
+   outline drawn around the letters, italic as slanted letters. The label says so.
+
+A font that isn't installed at all is replaced by the closest installed one, and the
+label tells you which. Underlines and strikethroughs are drawn as thin bars in the
+text's colour; they belong to their text, so they move, copy and delete with it.
+
+Palimpsest also recognises styles that other programs fake the same way: outlined
+"bold", slanted "italic", underline bars under a word and invisible text (the text layer
+of a scan). Editing such text keeps them. A long rule under a table cell isn't mistaken
+for an underline.
+
 ## Removing watermarks
 
 Tools ▸ **Remove Watermarks** (Ctrl+Shift+W) scans the document and shows what it found in
@@ -366,6 +400,7 @@ in red and must be changed before you can save.
 | Cut / Copy / Paste | Ctrl+X / Ctrl+C / Ctrl+V |
 | Edit Text | F2 (or double-click) |
 | Edit Paragraph | Shift+F2 (or Ctrl+double-click) |
+| Bold / Italic / Underline (while editing text) | Ctrl+B / Ctrl+I / Ctrl+U |
 | Delete | Del |
 | Delete on All Pages | Shift+Del |
 | Select All on Page | Ctrl+A |
@@ -433,8 +468,11 @@ annotations.
 
 Text editing:
 
-- The editor shows the text in one style while you type (a bold word in a line appears
-  plain); the result keeps each character's style.
+- The editors show each character's font, size, colour and style, but in an installed
+  font that looks like the document's, so spacing in the editor is approximate.
+- Underlines are recognised by their shape (a thin bar under the text); an underline drawn
+  some other way, for example as a dashed line, isn't, and stays where it is when the text
+  moves.
 - Retyped characters are not kerned, so in documents that use kerning (LibreOffice,
   groff) the rest of an edited line may shift by up to about a quarter of a point.
 - Which fallback fonts are available depends on the fonts installed.
@@ -442,7 +480,7 @@ Text editing:
 Paragraphs:
 
 - A PDF doesn't record how wide a paragraph is, so Palimpsest uses its longest line (and
-  remembers the width of paragraphs it has wrapped itself, except centred ones).
+  remembers the width and the lines of paragraphs it has wrapped itself).
 - A paragraph that grows adds lines below it, which may overlap what follows; nothing is
   pushed down.
 - Shrink/Condense to Fit apply to single-line edits only.

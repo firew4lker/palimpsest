@@ -461,6 +461,57 @@ def paragraphs(path: Path) -> None:
                    "TR": _std_font("Times-Roman")})
 
 
+STYLE_LINES = [
+    "A line with an underlined word",          # underline bar (re f) under "underlined"
+    "Simulated bold heading",                  # 2 Tr: fill + stroke
+    "Invisible OCR text layer",                # 3 Tr
+    "Slanted italic words",                    # slanted text matrix
+    "A struck out word here",                  # bar through "struck out"
+    "Cell text over a border",                 # a long rule under it: not an underline
+    "Rare font line here",                     # an embedded font no system has
+]
+
+
+def text_styles(path: Path) -> None:
+    """Text styled the way PDF writers fake it (STYLE_LINES): underline and
+    strikethrough bars, stroked (bold) and invisible text, a slanted text matrix, a table
+    rule under a cell's text, and a line in an embedded font with an unknown family."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((72, 772), STYLE_LINES[6], fontname="zorg",
+                     fontfile=_find_font("DejaVu Sans"), fontsize=14)
+    for xref, *_rest in page.get_fonts(full=True):
+        for key in ("BaseFont",):
+            if doc.xref_get_key(xref, key)[0] == "name":
+                doc.xref_set_key(xref, key, "/Zorgfont")
+        desc = doc.xref_get_key(xref, "DescendantFonts")
+        if desc[0] == "array":
+            child = int(desc[1].strip("[] ").split()[0])
+            doc.xref_set_key(child, "BaseFont", "/Zorgfont")
+            fd = doc.xref_get_key(child, "FontDescriptor")
+            if fd[0] == "xref":
+                doc.xref_set_key(int(fd[1].split()[0]), "FontName", "/Zorgfont")
+    data = doc.tobytes()
+    doc.close()
+    w = pymupdf.Font("helv").text_length
+    under_x = 72 + w("A line with an ", 12)
+    under_w = w("underlined", 12)
+    strike_x = 72 + w("A ", 12)
+    strike_w = w("struck out", 12)
+    stream = f"""
+BT /FWm 12 Tf 72 720 Td ({STYLE_LINES[0]}) Tj ET
+0 g {under_x:.3f} 717.6 {under_w:.3f} 0.7 re f
+q 2 Tr 0.36 w 0 G BT /FWm 16 Tf 72 690 Td ({STYLE_LINES[1]}) Tj ET Q
+q BT 3 Tr /FWm 12 Tf 72 660 Td ({STYLE_LINES[2]}) Tj ET Q
+BT /FWm 12 Tf 1 0 0.2126 1 72 630 Tm ({STYLE_LINES[3]}) Tj ET
+BT /FWm 12 Tf 72 600 Td ({STYLE_LINES[4]}) Tj ET
+0.8 0 0 rg {strike_x:.3f} 603.2 {strike_w:.3f} 0.7 re f 0 g
+BT /FWm 12 Tf 72 570 Td ({STYLE_LINES[5]}) Tj ET
+0.5 w 0 G 66 567 m 400 567 l S
+""".encode()
+    _append_raw_content(data, stream, path)
+
+
 FIXTURES = {
     "plain_text": plain_text,
     "subset_font": subset_font,
@@ -482,6 +533,7 @@ FIXTURES = {
     "text_shared_block": text_shared_block,
     "text_custom_encoding": text_custom_encoding,
     "paragraphs": paragraphs,
+    "text_styles": text_styles,
 }
 
 

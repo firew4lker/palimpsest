@@ -160,6 +160,24 @@ class MainWindow(QMainWindow):
         self.edit_paragraph_action = self._local_action(
             self.page_view, "Edit &Paragraph", lambda: self.edit_paragraph(), "Shift+F2",
             "format-justify-fill")
+        # Format (while editing text: the selection in the editor)
+        self.bold_action = self._local_action(
+            self.page_view, "&Bold", lambda: self._format("bold"), SK.Bold, "format-text-bold")
+        self.italic_action = self._local_action(
+            self.page_view, "&Italic", lambda: self._format("italic"), SK.Italic,
+            "format-text-italic")
+        self.underline_action = self._local_action(
+            self.page_view, "&Underline", lambda: self._format("underline"), SK.Underline,
+            "format-text-underline")
+        self.strike_action = self._local_action(
+            self.page_view, "&Strikethrough", lambda: self._format("strike"), None,
+            "format-text-strikethrough")
+        self.text_color_action = self._local_action(
+            self.page_view, "Text &Colour…", lambda: self._format("color"), None,
+            "format-text-color")
+        self.format_actions = [self.bold_action, self.italic_action, self.underline_action,
+                               self.strike_action, self.text_color_action]
+        self.page_view.format_actions = self.format_actions
         self.cut_action = self._local_action(
             self.page_view, "Cu&t", self.cut_selection, SK.Cut, "edit-cut")
         self.copy_action = self._local_action(
@@ -294,6 +312,12 @@ class MainWindow(QMainWindow):
         edit_menu.addSeparator()
         edit_menu.addAction(self.preferences_action)
         edit_menu.addAction(self.shortcuts_action)
+
+        format_menu = bar.addMenu("F&ormat")
+        for action in self.format_actions:
+            if action is self.text_color_action:
+                format_menu.addSeparator()
+            format_menu.addAction(action)
 
         pages_menu = bar.addMenu("&Pages")
         for group in ((self.delete_pages_action,),
@@ -709,20 +733,39 @@ class MainWindow(QMainWindow):
             "Enter for a new paragraph, Esc to cancel")
         return True
 
+    def _format(self, kind: str) -> None:
+        """Bold, italic, underline, strike or colour for the text being edited."""
+        overlay = self.page_view.text_overlay
+        if overlay is None or self._editing is None:
+            return
+        if kind == "color":
+            overlay.choose_color()
+        else:
+            overlay.toggle(kind)
+
+    @staticmethod
+    def _edit_formats(overlay):
+        """The editor's formats, or None when they are as they were (keep the styles)."""
+        if overlay is None or not overlay.formats_changed:
+            return None
+        return overlay.formats
+
     def _update_edit_plan(self) -> None:
         overlay = self.page_view.text_overlay
         if self._editing is None or overlay is None:
             return
         obj, target = self._editing
+        formats = self._edit_formats(overlay)
         if isinstance(target, paragraph.Paragraph):
             try:
-                overlay.show_plan(paragraph.plan_paragraph_edit(target, overlay.text))
+                overlay.show_plan(paragraph.plan_paragraph_edit(
+                    target, overlay.text, formats, self._session))
             except text_edit.TextEditError as exc:
                 overlay.show_plan(None, str(exc))
             return
         try:
             overlay.show_plan(text_edit.plan_edit(self._session, obj, overlay.text,
-                                                  self.fit_mode))
+                                                  self.fit_mode, formats))
         except text_edit.TextEditError as exc:
             overlay.show_plan(None, str(exc))
 
@@ -743,18 +786,19 @@ class MainWindow(QMainWindow):
         obj, line = self._editing
         overlay = self.page_view.text_overlay
         text = overlay.text if overlay is not None else line.text
+        formats = self._edit_formats(overlay)
         self._editing = None
         self._plan_timer.stop()
         self.page_view.finish_text_edit()
         self.statusBar().clearMessage()
         if isinstance(line, paragraph.Paragraph):
-            return self._commit_paragraph(obj, line, text)
-        if text.strip() == line.text:
+            return self._commit_paragraph(obj, line, text, formats)
+        if text.strip() == line.text and formats is None:
             self._update_ui()
             return True
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            plan = text_edit.replace_text(self._session, obj, text, self.fit_mode)
+            plan = text_edit.replace_text(self._session, obj, text, self.fit_mode, formats)
         except text_edit.TextEditError as exc:
             QApplication.restoreOverrideCursor()
             self._show_error("Could not edit text", str(exc))
@@ -769,17 +813,17 @@ class MainWindow(QMainWindow):
         edited = self._line_at(obj.page, line)
         if edited is not None:
             self.page_view.set_selection([edited])
-        message = "Text edited"
+        message = "Text edited" if text.strip() != line.text else "Text formatted"
         if plan.substitutes:
             message += " — font substituted: " + ", ".join(plan.substitutes)
         self.statusBar().showMessage(message, 6000)
         return True
 
     def _commit_paragraph(self, obj: PageObject, para: paragraph.Paragraph,
-                          text: str) -> bool:
+                          text: str, formats=None) -> bool:
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            plan = paragraph.replace_paragraph(self._session, obj, text)
+            plan = paragraph.replace_paragraph(self._session, obj, text, formats)
         except text_edit.TextEditError as exc:
             QApplication.restoreOverrideCursor()
             self._show_error("Could not edit the paragraph", str(exc))
@@ -1282,6 +1326,8 @@ class MainWindow(QMainWindow):
         self.edit_paragraph_action.setEnabled(
             bool(selection) and all(o.kind is Kind.TEXT for o in selection))
         self._update_paste_action()
+        for action in self.format_actions:
+            action.setEnabled(self._editing is not None)
         if self._editing is not None:
             # Keys belong to the editor: Del, Ctrl+A, Ctrl+Z, Ctrl+V work on the text.
             for action in (*self.selection_actions, self.select_all_action,
