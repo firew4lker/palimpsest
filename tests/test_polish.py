@@ -38,7 +38,7 @@ def accept_with(window, change):
 def test_preferences_round_trip_through_settings(settings):
     prefs = Preferences(view_zoom="page", view_thumbnails=False, view_background="#112233",
                         edit_fit="shrink", edit_showInfo=False, memory_undoSteps=7,
-                        memory_undoMB=64, memory_cacheMB=48, save_backup=True,
+                        memory_undoMB=64, memory_cacheMB=48, save_backup=False,
                         save_compact=False)
     prefs.save(settings)
     reread = QSettings(settings.fileName(), QSettings.Format.IniFormat)
@@ -60,7 +60,7 @@ def test_broken_preference_values_fall_back_to_defaults(settings):
 
 
 def test_preferences_dialog_shows_and_returns_values(qapp):
-    prefs = Preferences(view_zoom="actual", save_backup=True, memory_undoSteps=12)
+    prefs = Preferences(view_zoom="actual", save_backup=False, memory_undoSteps=12)
     dialog = PreferencesDialog(prefs)
     assert dialog.preferences == prefs
     dialog.undo_steps.setValue(30)
@@ -148,11 +148,28 @@ def test_save_without_backup_or_compaction(pdfs, tmp_path):
 
 def test_window_saves_with_backup_preference(window, pdfs, tmp_path):
     path = copy_fixture(pdfs["ten_pages"], tmp_path)
-    window.apply_preferences(Preferences(save_backup=True))
+    original = path.read_bytes()
+    assert Preferences().save_backup            # on by default
+    window.apply_preferences(Preferences())
     assert window.open_file(path)
     pages.delete_pages(window.session, [0])
     assert window.save()
-    assert backup_path(path).exists()
+    assert backup_path(path).read_bytes() == original
+
+
+def test_window_saves_without_backup_when_turned_off(window, pdfs, tmp_path):
+    path = copy_fixture(pdfs["ten_pages"], tmp_path)
+    window.apply_preferences(Preferences(save_backup=False))
+    assert window.open_file(path)
+    pages.delete_pages(window.session, [0])
+    assert window.save()
+    assert not backup_path(path).exists()
+
+
+def test_a_stored_choice_outlives_the_new_default(settings):
+    """Someone who turned the backup off keeps it off."""
+    settings.setValue("save/backup", False)
+    assert Preferences.load(settings).save_backup is False
 
 
 # -------------------------------------------------------------------- shortcuts

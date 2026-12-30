@@ -40,7 +40,7 @@ class Preferences:
     memory_undoMB: int = core_session.UNDO_BUDGET_BYTES // MB
     memory_cacheMB: int = 256                # rendered pages kept in memory
     # Saving
-    save_backup: bool = False                # keep <file>.pdf.bak when overwriting
+    save_backup: bool = True                 # keep <file>.pdf.bak when overwriting
     save_compact: bool = True                # merge duplicates and compress streams
 
     LIMITS = {"memory_undoSteps": (1, 1000), "memory_undoMB": (16, 16384),

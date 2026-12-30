@@ -544,7 +544,8 @@ be read fall back to the defaults, numbers are clamped.
   arrow-key and Shift+arrow-key move steps.
 - Memory: undo steps and undo memory (`DocumentSession.set_undo_limits`, applied at once),
   render cache size.
-- Saving: keep `name.pdf.bak` when overwriting (off), compact on save (on: `garbage=3`,
+- Saving: keep `name.pdf.bak` when overwriting (on; a value already saved is
+  kept), compact on save (on: `garbage=3`,
   deflate; off: `garbage=1`, streams as they are — unused objects are always removed).
 
 **Keyboard shortcuts** (`ui/shortcuts.py`, Edit or Help ▸ Keyboard Shortcuts…): every

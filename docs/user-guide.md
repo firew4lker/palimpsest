@@ -501,7 +501,7 @@ Edit ▸ Preferences (Ctrl+,):
 | Memory | Undo history, at most | 100 steps |
 | | Memory for undo history | 1024 MB |
 | | Memory for rendered pages | 256 MB |
-| Saving | Keep the previous version as "name.pdf.bak" | off |
+| Saving | Keep the previous version as "name.pdf.bak" | on |
 | | Compress and remove duplicate objects | on |
 
 Settings are stored in `~/.config/palimpsest/Palimpsest.conf`.
