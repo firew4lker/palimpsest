@@ -24,6 +24,7 @@ what is on the page, in the document's own fonts, and leaves the rest untouched.
 | G9 | Move selected objects (mouse, arrow keys); cut / copy / paste them | Should |
 | G10 | Format selected text: bold, italic, font, size, colour, underline | Could |
 | G11 | Images: import, resize, stacking order (front/back), transparency | Could |
+| G12 | Draw simple shapes: lines, arrows, rectangles, rounded rectangles, ellipses, with colours, line width and fill | Could |
 
 ### Non-goals
 Form creation/filling, form JavaScript, digital signatures, OCR, annotation authoring
@@ -780,6 +781,75 @@ Acceptance criteria:
 Limits: annotations (stamps, fields, comments) are always drawn above page content, so
 nothing goes above them; rotating images is out of scope for this phase (the matrix
 would allow it later); the drag preview shows the objects on top.
+
+### Phase 10 — Drawing shapes (G12)
+Draw lines, arrows, rectangles, rounded rectangles and ellipses on the page, with an
+outline colour, a fill colour (or none) for closed shapes, and a line width. Shapes are
+page content, not annotations (annotation authoring stays a non-goal): once drawn they
+can be selected, moved, copied, deleted, faded and reordered like any other object.
+Groundwork that exists:
+- Placed Form XObjects (`/PDFEditorPlaced`) with a JSON info entry, a `/Matrix` that
+  moves them, opacity through an ExtGState, and stacking order through
+  `_reinvoke` (§4.7).
+- `placement.insert_image` places new content on top of a page as one undo step, and
+  the page view's move preview, resize handles and `resized_box` (Phase 9).
+- `objects.py` finds drawings and groups them into objects; `content_stream` writes
+  operators.
+
+Steps, in order (each usable on its own):
+1. **Core (`core/shapes.py`):** a `ShapeSpec` (kind, two points in displayed page
+   coordinates, outline colour or none, fill colour or none, line width, dash style,
+   corner radius, arrowheads at the start and/or end) is turned into path operators:
+   - `m l S` for lines; ellipses and rounded corners as cubic Béziers (κ = 0.5523);
+   - arrowheads as small filled triangles sized from the line width, with the line
+     shortened so its end doesn't poke through the tip;
+   - colours as `RG`/`rg`, width `w`, dashes `d`, round joins for rounded rectangles.
+
+   `insert_shape(session, index, spec)` puts the operators in a new placed form on top of
+   the page, the spec saved in the form's info. It works on rotated and cropped pages
+   (points converted through the page transform). `objects.py` reports such a form as
+   **one** object (kind `SHAPE`), so a line with its arrowhead or an outline with its
+   fill is selected and moved as a whole. Undo step: "Draw rectangle" and so on.
+2. **Drawing tool:** a Shapes toolbar and an Insert ▸ Shape menu (Line, Arrow, Rectangle,
+   Rounded Rectangle, Ellipse). Pick one, then drag on the page:
+   - a live preview while dragging, in the current style;
+   - Shift makes a square or a circle, or keeps a line at 15° steps; Alt draws from the
+     centre; Esc cancels;
+   - a click without a drag makes a default-sized shape (72 pt) at that point;
+   - afterwards the new shape is selected and the tool goes back to Select (double-click
+     a tool to keep it for several shapes).
+3. **Style:** a style bar (shown while a shape tool or a shape is selected) and Format ▸
+   Shape Style…:
+   - outline and fill buttons, each with a palette of common colours, "None" and
+     "More…" (the Qt colour picker), plus recently used colours;
+   - line width (0.25–20 pt), dash style (solid, dashed, dotted), corner radius for
+     rounded rectangles, arrowheads (none, end, start, both) for lines and arrows.
+
+   With shapes selected, a change restyles them (the form's content is regenerated from
+   its spec; one undo step, "Change shape style"). Without a selection it sets the style
+   for the next shape. The last style used is remembered in the settings.
+4. **Editing shapes:** the eight resize handles (Phase 9) also work on a single shape.
+   For shapes the form is regenerated from the new box, so the line width and arrowheads
+   keep their size instead of being scaled. Lines and arrows get a handle at each end
+   instead (Shift keeps 15° steps). The size dialog (Format ▸ Size…) works on shapes as
+   it does on images. Undo step: "Resize shape".
+
+Acceptance criteria:
+- Each shape kind renders as drawn, on a plain and on a rotated, cropped page: outline
+  colour and width, fill or none, dashes, corner radius and arrowheads checked by
+  rendering (pixel samples inside, on and outside the outline).
+- A shape is one object: selecting, moving, copying and pasting, deleting, opacity and
+  arrange all act on the whole shape. Text extraction of the page is unchanged.
+- Restyling and resizing keep the width: a 2 pt outline is still 2 pt after the shape
+  is doubled in size. Restyling to the original style renders pixel-identically.
+- Shift and Alt constraints, a click without a drag, Esc and the remembered style work
+  in the UI tests. Every step is one undo step; saved files pass `qpdf --check`; the
+  self-test gains a shapes step.
+
+Limits planned: the style controls are for shapes drawn in Palimpsest; restyling
+drawings already in a PDF is not part of this phase. No freehand drawing, polygons,
+connectors or text inside shapes. Shapes are not rotated (see the note on rotation after
+Phase 9).
 
 ## 6. Testing strategy
 - **Unit tests** on `core/` against generated fixtures, with no GUI.
