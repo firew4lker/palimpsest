@@ -1,12 +1,55 @@
 # Palimpsest
 
-A focused, open-source PDF editor for Linux: edit and format existing text in place,
-delete images and pages, and remove watermarks. Built with Python, PySide6 (Qt 6) and PyMuPDF.
+[![Build](https://github.com/firew4lker/palimpsest/actions/workflows/build.yml/badge.svg)](https://github.com/firew4lker/palimpsest/actions/workflows/build.yml)
 
-A *palimpsest* is a manuscript page that was scraped clean and written over, with the
-earlier writing still faintly visible underneath. Palimpsest does the same to PDF pages:
-it rewrites what is already on the page, in the document's own fonts, and leaves
-everything else exactly as it was.
+A focused, open-source PDF editor for Linux: edit and format existing text in place,
+insert images and draw shapes, delete images and pages, and remove watermarks. Built
+with Python, PySide6 (Qt 6) and PyMuPDF.
+
+![Palimpsest with a two-page document: an arrow and a rounded rectangle drawn on the
+page, the rectangle selected with its handles and its style on the Shapes toolbar](docs/screenshots/main.png)
+
+## Why "Palimpsest"?
+
+A **palimpsest** (from the Greek *palímpsēstos*, "scraped again") is a manuscript page
+that was scraped clean and written over. Parchment was expensive, so medieval scribes
+rubbed out old texts and wrote new ones on the same page. The erasing was never perfect:
+the earlier writing often survives faintly underneath, and scholars have recovered lost
+works from under later texts, such as the Archimedes Palimpsest, a prayer book written
+over a copy of Archimedes' treatises.
+
+Palimpsest does to PDF files what those scribes did to parchment: it **changes what is
+written on an existing page instead of making a new one**.
+
+- **The page stays the same page.** Your PDF is never converted to another format and
+  back. Palimpsest removes exactly the glyphs, images or shapes you choose from the
+  page's own content and writes the new text in their place; everything else stays as
+  it was.
+- **The original hand is kept.** Edited text is written in the font the document already
+  uses, at the same size, colour and spacing. Only characters that font lacks come from
+  a similar installed font.
+- **Scraping clean.** Deleted images, text, pages and watermarks really leave the file
+  when you save.
+- **What lies beneath.** While you edit, the editor is slightly see-through, so the
+  original text shows faintly underneath, like the old writing on a palimpsest page.
+
+## Screenshots
+
+**Editing a paragraph:** the text is re-wrapped as you type, in the document's own font,
+and the formatting bar makes a selection bold, italic, underlined, another font, size or
+colour.
+
+![Editing a paragraph of a newsletter, with one word made bold and the formatting bar
+above the editor](docs/screenshots/edit-paragraph.png)
+
+**Removing watermarks:** Palimpsest finds watermarks (repeated, rotated, transparent
+text and images, watermark layers and stamps) and shows each page before and after,
+so you decide what goes.
+
+![The Remove Watermarks dialog: a "DRAFT" watermark found on both pages, with the page
+shown before and after removal](docs/screenshots/watermarks.png)
+
+## Features
 
 - Edit text in place, a line or a whole paragraph (re-wrapped, alignment and styles kept)
 - Format selected text: bold, italic, font, size, colour, underline, strikethrough
@@ -21,7 +64,20 @@ everything else exactly as it was.
 **[User guide](docs/user-guide.md)**: usage, dependencies, shortcuts, troubleshooting.
 [PLAN.md](PLAN.md) describes the design and how each feature works.
 
-## Setup
+## Download
+
+Get the AppImage from the [Releases](https://github.com/firew4lker/palimpsest/releases)
+page, or the latest build from [Actions](https://github.com/firew4lker/palimpsest/actions/workflows/build.yml)
+(open a run, then *Palimpsest-AppImage* under Artifacts). Then:
+
+```bash
+chmod +x Palimpsest-*-x86_64.AppImage
+./Palimpsest-*-x86_64.AppImage
+```
+
+It is built on Ubuntu 22.04 and runs on that and newer distributions.
+
+## Setup (from source)
 
 ```bash
 python -m venv .venv --system-site-packages
@@ -71,4 +127,7 @@ Unexpected errors are shown in a dialog with a report to copy, and logged to
 
 ## License
 
-AGPL-3.0-or-later (required by PyMuPDF).
+Palimpsest is free software under the [GNU Affero General Public License v3.0 or
+later](LICENSE) (AGPL-3.0-or-later). The AGPL is required by PyMuPDF, which Palimpsest is
+built on; it lets you use, study, change and share the program, as long as changed
+versions you distribute or offer over a network are shared under the same terms.

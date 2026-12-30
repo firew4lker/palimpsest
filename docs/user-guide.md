@@ -63,8 +63,11 @@ on an existing page, instead of making a new one**.
 
 ### AppImage (recommended)
 
-The AppImage is a single file that contains Palimpsest and every library it needs. Make it
-executable and run it:
+The AppImage is a single file that contains Palimpsest and every library it needs.
+Download it from the project's [Releases](https://github.com/firew4lker/palimpsest/releases)
+page (or the latest build from its
+[Actions](https://github.com/firew4lker/palimpsest/actions/workflows/build.yml) page,
+under Artifacts). Make it executable and run it:
 
 ```bash
 chmod +x Palimpsest-0.1.0-x86_64.AppImage
@@ -73,8 +76,9 @@ chmod +x Palimpsest-0.1.0-x86_64.AppImage
 
 You can pass a PDF to open: `./Palimpsest-0.1.0-x86_64.AppImage report.pdf`.
 
-The AppImage needs a glibc at least as new as the system it was built on. If it doesn't
-start on an older distribution, build it there yourself (see below), or run from source.
+The AppImage needs a glibc at least as new as the system it was built on; the published
+builds are made on Ubuntu 22.04. If it doesn't start on an older distribution, build it
+there yourself (see below), or run from source.
 
 ### From source
 
