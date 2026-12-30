@@ -155,7 +155,7 @@ Optional:
   fonts and the 14 standard PDF fonts (Helvetica, Times, Courier…) are available.
 
 The AppImage bundles Python, Qt and all the libraries above. From the system it needs
-glibc, the fontconfig and FreeType libraries (part of every desktop; it uses the
+glibc, the fontconfig, FreeType and expat libraries (part of every desktop; it uses the
 system's own, so the interface follows your font settings), and, optionally,
 fontconfig's `fc-match` and `fc-list` tools and installed fonts.
 

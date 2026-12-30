@@ -94,7 +94,12 @@ def prune_libraries(binaries):
 # font configuration (an older bundled one misreads newer config files), and the
 # system's fontconfig needs a FreeType at least as new as itself. Only Qt uses them,
 # for the interface; MuPDF has its own FreeType built in for drawing pages.
-HOST_LIBRARIES = {"libfontconfig.so.1", "libfreetype.so.6"}
+# The libraries the host's fontconfig uses must not be older bundled copies either: the
+# bundle comes first on the library path, and fontconfig 2.19 fails to load with the
+# expat of the build system (Ubuntu 22.04: "undefined symbol XML_GetCurrentLineNumber64").
+# The host's zlib, bzip2 and brotli users work with the bundled copies (checked in CI on
+# current Arch and Fedora).
+HOST_LIBRARIES = {"libfontconfig.so.1", "libfreetype.so.6", "libexpat.so.1"}
 
 
 def bundled(entry):

@@ -65,10 +65,55 @@ jobs:
           path: dist/Palimpsest-*-x86_64.AppImage
           if-no-files-found: error
 
+  newer-distros:
+    # The AppImage is built and self-tested on Ubuntu 22.04, where its bundled libraries
+    # match the system's. Check it where they are older than the system's, the usual
+    # source of "works here, fails there" (v0.1.1: no fonts found; v0.1.4: no start
+    # with fontconfig 2.19), with only a desktop's basic libraries installed.
+    name: AppImage on ${{ matrix.distro }}
+    needs: appimage
+    runs-on: ubuntu-latest
+    container: docker.io/library/${{ matrix.distro }}:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: archlinux
+            install: pacman -Syu --noconfirm --needed mesa libxkbcommon fontconfig ttf-dejavu
+          - distro: fedora
+            install: dnf install -y mesa-libGL mesa-libEGL libxkbcommon fontconfig dejavu-sans-fonts dejavu-serif-fonts
+    env:
+      QT_QPA_PLATFORM: offscreen
+      APPIMAGE_EXTRACT_AND_RUN: "1"   # no FUSE in a container
+      LANG: C.UTF-8
+    steps:
+      - name: Desktop basics
+        run: ${{ matrix.install }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: Palimpsest-AppImage
+      - name: Self-test
+        run: |
+          chmod +x Palimpsest-*-x86_64.AppImage
+          ./Palimpsest-*-x86_64.AppImage --self-test
+      - name: The window starts and stays open
+        run: |
+          set +e
+          timeout 15 ./Palimpsest-*-x86_64.AppImage > window.log 2>&1
+          status=$?
+          set -e
+          cat window.log
+          if [ "$status" -ne 124 ]; then
+            echo "::error::the window closed by itself (exit $status)"; exit 1
+          fi
+          if grep -qi "fontconfig error" window.log; then
+            echo "::error::fontconfig errors at start-up"; exit 1
+          fi
+
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, appimage]
+    needs: [test, appimage, newer-distros]
     runs-on: ubuntu-22.04
     permissions:
       contents: write

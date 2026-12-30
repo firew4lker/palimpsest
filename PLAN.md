@@ -598,7 +598,11 @@ the guide. This plan describes the design.
   than the host's misreads the host's config files ("Fontconfig error" lines, other
   interface fonts than the desktop's), and the host's fontconfig needs a FreeType at least
   as new as itself, so both come from the host. Only Qt uses them, for the interface;
-  MuPDF has its own FreeType built in, so pages render the same everywhere.
+  MuPDF has its own FreeType built in, so pages render the same everywhere. `libexpat.so.1`
+  comes from the host too: the bundle is first on the library path, and the host's
+  fontconfig 2.19 doesn't load with Ubuntu 22.04's expat (undefined symbol
+  `XML_GetCurrentLineNumber64`; v0.1.4 didn't start on current Arch). The bundled zlib,
+  bzip2 and brotli, which the host's FreeType also uses, work with it (checked in CI).
 - **Child processes:** PyInstaller's bootloader puts the bundle first on
   `LD_LIBRARY_PATH`. The loader reads it only at start-up, but programs the app starts
   inherit it: the host's `fc-match`/`fc-list` then loaded the bundle's older libraries
@@ -615,7 +619,13 @@ AppImage runs on that and newer distributions):
 - On every push and pull request: pyflakes and the test suite (with qpdf and the DejaVu,
   Liberation and Noto fonts), and the AppImage built, self-tested and uploaded as an
   artifact. Actions are on their Node.js 24 versions.
-- On a tag `v*`: the same, then a GitHub release with the AppImage and generated notes.
+- **Newer distributions** (`newer-distros`): the AppImage is self-tested and its window
+  started (it must stay open, with no "Fontconfig error") in containers of the latest
+  Arch and Fedora, with only a desktop's basic libraries installed. There the bundled
+  libraries are older than the system's, which Ubuntu 22.04 can't show; this job fails
+  v0.1.1 (no fonts found) and v0.1.4 (no start), checked locally with podman.
+- On a tag `v*`: the same, then a GitHub release with the AppImage and generated notes,
+  only if every job passed.
 - **Making a release:** set the version in `pyproject.toml`, `palimpsest/__init__.py`,
   the AppStream `<releases>` list and the AppImage file names in the README and user
   guide; commit, tag `vX.Y.Z` and push both. When the release is out, set `pkgver` and
@@ -1024,4 +1034,5 @@ Phase 9).
 | AppImage built on a rolling distro | Won't start on older distros (glibc) | CI builds on Ubuntu 22.04; `--self-test` to check |
 | Bundled libraries reach programs the app starts | Host tools such as `fc-match` fail (no installed fonts) | `LD_LIBRARY_PATH` restored at start-up; self-test step "installed fonts" |
 | Bundled fontconfig older than the host's | Config warnings, other interface fonts | fontconfig and FreeType come from the host |
+| Bundled libraries older than the host font stack needs | AppImage doesn't start on newer systems | expat from the host; CI tests the AppImage on the latest Arch and Fedora |
 | System libraries with rendering bugs (FreeType 2.15.0) | Distribution packages draw some rotated text wrongly | Documented; affected tests deselected in the PKGBUILD; the AppImage is unaffected |
