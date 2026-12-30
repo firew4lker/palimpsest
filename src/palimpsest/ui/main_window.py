@@ -5,7 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QMimeData, QSettings, Qt, QTimer
+import json
+
+from PySide6.QtCore import (
+    QBuffer, QByteArray, QEvent, QIODevice, QMimeData, QObject, QSettings, Qt, QTimer,
+)
 from PySide6.QtGui import (
     QAction, QActionGroup, QCloseEvent, QDragEnterEvent, QDropEvent, QIcon, QImage,
     QImageReader, QKeySequence, QPixmap,
@@ -17,11 +21,15 @@ from PySide6.QtWidgets import (
 )
 
 from palimpsest import __version__
-from palimpsest.core import objects, pages, paragraph, placement, text_edit, watermarks
+from palimpsest.core import (
+    drawing, objects, pages, paragraph, placement, text_edit, watermarks,
+)
+from palimpsest.core import shapes as S
 from palimpsest.core.objects import Kind, ObjectError, PageObject
 from palimpsest.core.pages import PageError
 from palimpsest.core.session import DocumentError, DocumentSession, PasswordRequired, SaveError
 from palimpsest.ui.page_view import FitMode, PageView
+from palimpsest.ui.shape_tools import TOOLS, ShapeStyleDialog, StyleControls, tool_icon
 from palimpsest.ui.dialogs.image import ImageSizeDialog, OpacityDialog
 from palimpsest.ui.dialogs.watermarks import WatermarkDialog
 from palimpsest.ui import errors
@@ -122,6 +130,7 @@ class MainWindow(QMainWindow):
         self._stack.addWidget(self._splitter)
         self.setCentralWidget(self._stack)
 
+        self._tool_clicks = self._ToolClicks(self)
         self._create_actions()
         self._build_menus()
         self.shortcuts = ShortcutManager(self._settings)
@@ -232,9 +241,33 @@ class MainWindow(QMainWindow):
         self.insert_image_action = self._local_action(
             self.page_view, "Insert &Image…", lambda: self.insert_image(), None,
             "insert-image")
+        # Shapes: the tools (checkable, one at a time) and their style.
+        self._shape_style = S.Style.from_json(str(self._settings.value("shape_style", "")))
+        try:
+            recent = json.loads(str(self._settings.value("shape_recent_colors", "[]")))
+        except ValueError:
+            recent = []
+        self._recent_colors: list[str] = [c for c in recent if isinstance(c, str)]
+        self._sticky_tool = False      # keep the tool after drawing (double-clicked)
+        self.tool_actions: dict[str, QAction] = {}
+        tools_group = QActionGroup(self)
+        for tool, label in [("", "&Select"), *[(t, lbl) for t, (_k, lbl) in TOOLS.items()]]:
+            action = self._action(label, lambda _c=False, t=tool: self.set_tool(t))
+            action.setCheckable(True)
+            action.setIcon(tool_icon(tool or "select"))
+            action.setToolTip({"": "Select and move objects (Esc)"}.get(
+                tool, f"Draw {plain_label(label).lower()} (double-click: keep the tool)"))
+            tools_group.addAction(action)
+            self.tool_actions[tool] = action
+        self.tool_actions[""].setChecked(True)
+        (self.select_tool_action, self.line_tool_action, self.arrow_tool_action,
+         self.rect_tool_action, self.rounded_tool_action,
+         self.ellipse_tool_action) = self.tool_actions.values()
+        self.shape_style_action = self._local_action(
+            self.page_view, "Shape St&yle…", self.shape_style_dialog, None)
         # Objects: size, opacity, stacking order.
         self.image_size_action = self._local_action(
-            self.page_view, "Image &Size…", self.image_size, None)
+            self.page_view, "&Size…", self.image_size, None)
         self.opacity_action = self._local_action(
             self.page_view, "&Opacity…", self.change_opacity, None)
         self.arrange_actions = {
@@ -348,6 +381,7 @@ class MainWindow(QMainWindow):
         # Enabled by _update_object_actions (they depend on what is selected).
         self.object_actions = [self.image_size_action, self.opacity_action,
                                *self.arrange_actions.values()]
+        self.draw_actions = [*self.tool_actions.values(), self.shape_style_action]
 
     def _build_menus(self) -> None:
         bar = self.menuBar()
@@ -369,7 +403,6 @@ class MainWindow(QMainWindow):
         edit_menu.addAction(self.cut_action)
         edit_menu.addAction(self.copy_action)
         edit_menu.addAction(self.paste_action)
-        edit_menu.addAction(self.insert_image_action)
         edit_menu.addSeparator()
         edit_menu.addAction(self.edit_text_action)
         edit_menu.addAction(self.edit_paragraph_action)
@@ -392,8 +425,16 @@ class MainWindow(QMainWindow):
                 format_menu.addSeparator()
             format_menu.addAction(action)
         format_menu.addSeparator()
+        format_menu.addAction(self.shape_style_action)
         format_menu.addAction(self.image_size_action)
         format_menu.addAction(self.opacity_action)
+
+        insert_menu = bar.addMenu("&Insert")
+        insert_menu.addAction(self.insert_image_action)
+        self.shape_menu = insert_menu.addMenu("S&hape")
+        for tool, action in self.tool_actions.items():
+            if tool:
+                self.shape_menu.addAction(action)
 
         self.arrange_menu = bar.addMenu("&Arrange")
         for action in self.arrange_actions.values():
@@ -441,8 +482,9 @@ class MainWindow(QMainWindow):
         self.page_view.set_context_actions([
             self.edit_text_action, self.edit_paragraph_action, None,
             self.cut_action, self.copy_action, self.paste_action,
-            self.insert_image_action, None,
-            self.image_size_action, self.opacity_action, self.arrange_menu, None,
+            self.insert_image_action, self.shape_menu, None,
+            self.shape_style_action, self.image_size_action, self.opacity_action,
+            self.arrange_menu, None,
             self.delete_selection_action, self.delete_everywhere_action, None,
             self.select_all_action])
         self.page_view.before_context_menu = self._update_arrange_actions
@@ -520,6 +562,37 @@ class MainWindow(QMainWindow):
         tb.addAction(self.rotate_right_action)
         tb.addAction(self.delete_pages_action)
 
+        self.addToolBarBreak()          # the shape tools and their style get a row
+        self.shapes_toolbar = self.addToolBar("Shapes")
+        self.shapes_toolbar.setObjectName("shapes-toolbar")
+        self.shapes_toolbar.setMovable(False)
+        for action in self.tool_actions.values():
+            self.shapes_toolbar.addAction(action)
+            button = self.shapes_toolbar.widgetForAction(action)
+            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+            button.installEventFilter(self._tool_clicks)
+        self.shapes_toolbar.addSeparator()
+        self.style_controls = StyleControls(self._recent_colors)
+        self.style_controls.set_style(self._shape_style)
+        self.shapes_toolbar.addWidget(self.style_controls)
+
+    class _ToolClicks(QObject):
+        """Double-clicking a tool button keeps the tool for several shapes."""
+
+        def __init__(self, window) -> None:
+            super().__init__(window)
+            self.window = window
+
+        def eventFilter(self, watched, event) -> bool:   # noqa: N802 (Qt naming)
+            if event.type() == QEvent.Type.MouseButtonDblClick:
+                action = watched.defaultAction()
+                tool = next((t for t, a in self.window.tool_actions.items() if a is action),
+                            None)
+                if tool:
+                    self.window.set_tool(tool, sticky=True)
+                    return True
+            return False
+
     def _build_statusbar(self) -> None:
         self.status_label = QLabel()
         self.statusBar().addPermanentWidget(self.status_label)
@@ -535,6 +608,11 @@ class MainWindow(QMainWindow):
         self.page_view.resizing.connect(
             lambda w, h: self.statusBar().showMessage(f"Size: {_size_text(w, h)}"))
         self.page_view.overlayClicked.connect(self._explain_overlay)
+        self.page_view.shape_for_tool = self._shape_for_tool
+        self.page_view.shapeDrawn.connect(self.draw_shape)
+        self.page_view.shapeEndsRequested.connect(self.move_shape_ends)
+        self.page_view.toolChanged.connect(self._on_tool_changed)
+        self.style_controls.edited.connect(self._style_edited)
         self.page_view.movePendingChanged.connect(lambda _pending: self._update_ui())
         self.page_view.moveFailed.connect(lambda msg: self._show_error("Can't move", msg))
         QApplication.clipboard().dataChanged.connect(self._update_paste_action)
@@ -1028,11 +1106,15 @@ class MainWindow(QMainWindow):
                 break
 
     def resize_objects(self, targets: list, box) -> bool:
-        """Resize objects to fill ``box`` (displayed coordinates) and select them."""
+        """Resize objects to fill ``box`` (displayed coordinates) and select them. A
+        shape is drawn again at the new size (its line width stays)."""
         if self._session is None or not targets:
             return False
         try:
-            resized = placement.resize_objects(self._session, targets, box)
+            if len(targets) == 1 and targets[0].shape is not None:
+                resized = drawing.resize_shape(self._session, targets[0], box)
+            else:
+                resized = placement.resize_objects(self._session, targets, box)
         except ObjectError as exc:
             self._show_error("Can't resize", str(exc))
             self.page_view.reload(None)
@@ -1045,7 +1127,7 @@ class MainWindow(QMainWindow):
         return True
 
     def image_size(self) -> bool:
-        """Format ▸ Image Size: type the selected image's width and height."""
+        """Format ▸ Size: type the selected image's or shape's width and height."""
         obj = self.page_view.resizable
         if self._session is None or obj is None:
             return False
@@ -1116,6 +1198,142 @@ class MainWindow(QMainWindow):
         self.page_view.set_selection(arranged)
         self.statusBar().showMessage(self._session.undo_label, 3000)
         return True
+
+    # ----------------------------------------------------------------- shapes
+
+    def set_tool(self, tool: str, sticky: bool = False) -> None:
+        """Choose a shape tool ("" to select objects). ``sticky``: keep it after a
+        shape is drawn (until Esc or another tool)."""
+        if tool and (self._session is None or self._editing is not None):
+            tool = ""
+        self.page_view.commit_pending_move()
+        self._sticky_tool = bool(tool) and sticky
+        self.page_view.set_tool(tool)
+        self._on_tool_changed(tool)
+
+    def _on_tool_changed(self, tool: str) -> None:
+        if not tool:
+            self._sticky_tool = False
+        self.tool_actions.get(tool, self.select_tool_action).setChecked(True)
+        self._update_style_controls()
+        if tool:
+            kept = " (kept: double-clicked)" if self._sticky_tool else ""
+            self.statusBar().showMessage(
+                f"Drag on the page to draw: Shift for a square, circle or 15° steps, "
+                f"Alt from the centre, Esc to stop{kept}")
+
+    def _shape_for_tool(self, tool: str, p0, p1) -> S.Shape:
+        """The shape ``tool`` draws between two displayed points, in the current style."""
+        kind = TOOLS[tool][0]
+        style = self._shape_style
+        if kind == S.LINE:
+            heads = (style.heads if style.heads != "none" else "end") \
+                if tool == "arrow" else "none"
+            style = S.Style(stroke=style.stroke or (0.0, 0.0, 0.0), fill=None,
+                            width=style.width, dash=style.dash, radius=style.radius,
+                            heads=heads)
+        else:
+            if style.stroke is None and style.fill is None:
+                style = S.Style(**{**style.__dict__, "stroke": (0.0, 0.0, 0.0)})
+            style = S.Style(**{**style.__dict__, "heads": "none"})
+        return S.Shape(kind, tuple(p0), tuple(p1), style)
+
+    def draw_shape(self, index: int, tool: str, p0, p1) -> bool:
+        """Draw the shape the page view's tool made, select it, and go back to
+        selecting (unless the tool is kept)."""
+        if self._session is None or tool not in TOOLS:
+            return False
+        shape = self._shape_for_tool(tool, p0, p1)
+        try:
+            drawn = drawing.draw_shape(self._session, index, shape)
+        except ObjectError as exc:
+            self._show_error("Can't draw the shape", str(exc))
+            return False
+        if not self._sticky_tool:
+            self.set_tool("")
+        self._after_edit(None)
+        self.page_view.set_selection(drawn)
+        box = shape.box
+        self.statusBar().showMessage(
+            f"{self._session.undo_label}: {_size_text(box.width, box.height)}", 4000)
+        return True
+
+    def move_shape_ends(self, target: PageObject, p0, p1) -> bool:
+        """A line's end handle was dragged."""
+        if self._session is None:
+            return False
+        try:
+            moved = drawing.move_ends(self._session, target, tuple(p0), tuple(p1))
+        except ObjectError as exc:
+            self._show_error("Can't change the line", str(exc))
+            self.page_view.reload(None)
+            return False
+        self._after_edit(None)
+        self.page_view.set_selection(moved)
+        return True
+
+    def _selected_shapes(self) -> list[PageObject]:
+        return [o for o in self.page_view.selection if o.shape is not None]
+
+    def _update_style_controls(self) -> None:
+        """Show the selected shape's style, or the style of the next shape."""
+        shapes = self._selected_shapes() if self._session is not None else []
+        if shapes:
+            self.style_controls.set_style(shapes[0].shape.style)
+            self.style_controls.set_context({o.shape.kind for o in shapes})
+            return
+        tool = self.page_view.tool
+        self.style_controls.set_style(self._shape_style)
+        self.style_controls.set_context({TOOLS[tool][0]} if tool else set())
+
+    def _style_edited(self, name: str, value) -> None:
+        """A style control changed: restyle the selected shapes, or set the style of
+        the next shape (remembered)."""
+        self._apply_style({name: value})
+
+    def _apply_style(self, changes: dict) -> bool:
+        if not changes:
+            return False
+        shapes = self._selected_shapes() if self._session is not None else []
+        if shapes and self._editing is None:
+            self.page_view.commit_pending_move()
+            shapes = self._selected_shapes()
+            others = [o for o in self.page_view.selection if o.shape is None]
+            try:
+                changed = drawing.restyle(self._session, shapes, **changes)
+            except ObjectError as exc:
+                self._show_error("Can't change the shape", str(exc))
+                self._update_style_controls()
+                return False
+            self._after_edit(None)
+            self.page_view.set_selection(others + changed)
+            self.statusBar().showMessage(self._session.undo_label, 3000)
+            return True
+        style = self._shape_style.__dict__ | changes
+        self._shape_style = S.Style.from_dict(style)
+        self._settings.setValue("shape_style", self._shape_style.to_json())
+        self._settings.setValue("shape_recent_colors", json.dumps(self._recent_colors))
+        self._update_style_controls()
+        self.statusBar().showMessage("Style of the next shape changed", 3000)
+        return True
+
+    def shape_style_dialog(self) -> bool:
+        """Format ▸ Shape Style: the selected shapes' style, or the next shape's."""
+        if self._session is None:
+            return False
+        self.page_view.commit_pending_move()
+        shapes = self._selected_shapes()
+        style = shapes[0].shape.style if shapes else self._shape_style
+        changes = self._ask_shape_style(style, {o.shape.kind for o in shapes})
+        if not changes:
+            return False
+        return self._apply_style(changes)
+
+    def _ask_shape_style(self, style: S.Style, kinds: set[str]) -> dict | None:
+        dialog = ShapeStyleDialog(style, kinds, self._recent_colors, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return dialog.changes
 
     @staticmethod
     def _one_page(selection) -> bool:
@@ -1353,8 +1571,10 @@ class MainWindow(QMainWindow):
         self.edit_paragraph_action.setEnabled(
             not editing and bool(selection) and all(o.kind is Kind.TEXT for o in selection))
         self._update_object_actions()
+        self._update_style_controls()
         if not selection:
-            self.statusBar().clearMessage()
+            if not self.page_view.tool:
+                self.statusBar().clearMessage()
             return
         if len(selection) == 1:
             obj = selection[0]
@@ -1616,6 +1836,11 @@ class MainWindow(QMainWindow):
         self._update_paste_action()
         self._update_object_actions()
         self.insert_image_action.setEnabled(has_doc and self._editing is None)
+        for action in self.draw_actions:
+            action.setEnabled(has_doc and self._editing is None)
+        self.style_controls.setEnabled(has_doc and self._editing is None)
+        if (not has_doc or self._editing is not None) and self.page_view.tool:
+            self.set_tool("")
         for action in self.format_actions:
             action.setEnabled(self._editing is not None)
         if self._editing is not None:

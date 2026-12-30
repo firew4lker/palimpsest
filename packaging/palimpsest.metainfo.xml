@@ -9,7 +9,7 @@
     <p>
       A focused PDF editor: change existing text in place while keeping its font,
       make selected text bold, italic, underlined or another font, size or colour,
-      insert, resize, fade and reorder images, delete images, vector graphics and pages, reorder, rotate, insert and extract
+      insert, resize, fade and reorder images, draw lines, arrows, rectangles and ellipses, delete images, vector graphics and pages, reorder, rotate, insert and extract
       pages, and detect and remove watermarks. Every change can be undone.
     </p>
   </description>

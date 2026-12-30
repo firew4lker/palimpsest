@@ -46,17 +46,18 @@ on an existing page, instead of making a new one**.
 7. [Moving objects](#moving-objects)
 8. [Cut, copy and paste](#cut-copy-and-paste)
 9. [Images: insert, resize, opacity, order](#images-insert-resize-opacity-order)
-10. [Editing text](#editing-text)
-11. [Editing paragraphs](#editing-paragraphs)
-12. [Formatting text](#formatting-text)
-13. [Removing watermarks](#removing-watermarks)
-14. [Undo, saving and encrypted files](#undo-saving-and-encrypted-files)
-15. [Preferences](#preferences)
-16. [Keyboard shortcuts](#keyboard-shortcuts)
-17. [Command line](#command-line)
-18. [Troubleshooting](#troubleshooting)
-19. [Limitations](#limitations)
-20. [License](#license)
+10. [Drawing shapes](#drawing-shapes)
+11. [Editing text](#editing-text)
+12. [Editing paragraphs](#editing-paragraphs)
+13. [Formatting text](#formatting-text)
+14. [Removing watermarks](#removing-watermarks)
+15. [Undo, saving and encrypted files](#undo-saving-and-encrypted-files)
+16. [Preferences](#preferences)
+17. [Keyboard shortcuts](#keyboard-shortcuts)
+18. [Command line](#command-line)
+19. [Troubleshooting](#troubleshooting)
+20. [Limitations](#limitations)
+21. [License](#license)
 
 ## Installing
 
@@ -239,7 +240,7 @@ Copy and cut work on objects from one page at a time.
 
 ## Images: insert, resize, opacity, order
 
-**Insert an image** with Edit ▸ **Insert Image…** (also in the right-click menu, which
+**Insert an image** with Insert ▸ **Insert Image…** (also in the right-click menu, which
 puts it where you clicked), or drag image files from your file manager onto the page.
 PNG, JPEG, TIFF, BMP and GIF go in as they are; other formats Qt can read, such as WebP,
 are converted to PNG. JPEG photos are embedded without re-compressing, transparent PNGs
@@ -254,7 +255,7 @@ move.
 - hold **Alt** to resize about the centre;
 - **Esc** cancels; the status bar shows the size while you drag.
 
-Format ▸ **Image Size…** sets an exact width and height in pt, mm or inches, with the
+Format ▸ **Size…** sets an exact width and height in pt, mm or inches, with the
 proportions locked unless you untick the box. Resizing only changes how the image is
 drawn, never its pixels, so shrinking and enlarging again loses nothing.
 
@@ -279,6 +280,45 @@ Each step changes what you see, because only objects that overlap the selection 
 Commands that would change nothing are greyed out. Text keeps its reading order, so
 copying or searching it works as before. Annotations (stamps, form fields, comments) are
 always drawn above the page, so nothing can be brought above them.
+
+## Drawing shapes
+
+The **Shapes** toolbar (the second toolbar row) and Insert ▸ **Shape** have five tools:
+**Line**, **Arrow**, **Rectangle**, **Rounded Rectangle** and **Ellipse**. Pick one and
+drag on the page; the shape follows the mouse.
+
+- **Shift** makes a square or a circle, or keeps a line at 15° steps.
+- **Alt** draws from the centre out.
+- **Esc** cancels the shape you are drawing; pressed again, it puts the tool away.
+- A click without dragging makes a shape of 1 inch (72 pt) where you clicked.
+
+The new shape is selected and the toolbar goes back to the arrow (Select). To draw
+several shapes in a row, **double-click** a tool: it stays until you press Esc or pick
+another one.
+
+**Style.** The rest of the Shapes toolbar sets how shapes look:
+
+- **Outline** and **Fill**: a palette of common colours, your recent colours, **None**
+  and **More…** for any colour. Lines always have an outline; only closed shapes have a
+  fill.
+- the line width (0.25 to 20 pt) and the line style: solid, dashed or dotted;
+- **Radius**: the corner radius of rounded rectangles;
+- arrowheads for lines and arrows: none, at the end, at the start or at both ends.
+
+With shapes selected, the controls show the style of the first one and a change
+restyles all of them (one undo step). With no shape selected they set the style of the
+next shape you draw, which Palimpsest remembers. Format ▸ **Shape Style…** offers the
+same settings in a dialog; with several shapes selected it changes only what you
+change there, so their other differences stay.
+
+**Changing a shape.** A drawn shape is ordinary page content: it can be moved, copied,
+pasted, deleted, faded (Format ▸ Opacity) and brought forward or sent back, like
+anything else. An arrow and its arrowheads, or an outline and its fill, are one object.
+A selected rectangle, rounded rectangle or ellipse has the eight handles of an image,
+and Format ▸ Size… works on it too; the shape is drawn again at the new size, so the
+outline keeps its width. A line or arrow has a handle at each end instead (Shift keeps
+15° steps). Clicking selects a shape only on what is drawn: on a line, an outline, or a
+filled area.
 
 ## Editing text
 
@@ -463,6 +503,10 @@ work inside the text editors too.
 | Keep a drag straight | Shift while dragging |
 | Cancel a drag, move or resize | Esc |
 | Resize freely / about the centre | Shift / Alt while dragging a handle |
+| **Drawing shapes** | |
+| Square, circle, 15° steps / from the centre | Shift / Alt while drawing |
+| Cancel the shape, then put the tool away | Esc |
+| Keep a tool for several shapes | double-click the tool |
 | **Arrange** | |
 | Bring to Front / Bring Forward | Ctrl+Shift+] / Ctrl+] |
 | Send Backward / Send to Back | Ctrl+[ / Ctrl+Shift+[ |
@@ -483,6 +527,8 @@ work inside the text editors too.
 | First / Last Page | Ctrl+Home / Ctrl+End |
 | Go to Page | Ctrl+G |
 
+The shape tools have no default shortcut; you can give them one (Insert ▸ Shape ▸ …).
+
 In the text editors, the usual editing keys work on the text (Ctrl+A selects the text,
 Ctrl+Z undoes typing, Del deletes characters) rather than on the document.
 
@@ -496,7 +542,8 @@ palimpsest --self-test    check that the installation works, without opening a w
 
 The self-test creates a small PDF, edits its text in the original font and in a fallback
 font, makes part of it bold and underlined, inserts an image and resizes, fades and
-reorders it, deletes an image and a page, saves, reopens it and checks the result. It prints one
+reorders it, draws an arrow and a rounded rectangle and restyles and resizes it, deletes
+an image and a page, saves, reopens it and checks the result. It prints one
 line per step and ends with `self-test passed` (exit code 0) or the step that failed.
 
 ## Troubleshooting
@@ -551,16 +598,19 @@ Objects and watermarks:
 - Copy and cut take objects from one page at a time.
 - While dragging or resizing, the objects are drawn above everything else; their real
   stacking order shows after the drop.
-- Resize handles appear on a single selected image; other objects can't be resized yet,
-  and images can't be rotated.
+- Resize handles appear on a single selected image or drawn shape; other objects can't
+  be resized yet, and images and shapes can't be rotated.
+- The style controls change only shapes drawn with Palimpsest; lines and boxes that were
+  already in the PDF can be moved, faded and deleted, but not restyled.
+- There is no freehand drawing, no polygons and no text inside shapes.
 - After a watermark layer is removed, the empty layer stays listed in the document's layer
   list.
 - Watermarks inside the pixels of a scanned image can't be removed.
 
 Files you edit with Palimpsest may contain a few private entries (named `PDFEditor…`, from
 the app's first name) that help later edits: which font stands in for which, where moved
-objects came from and what opacity they were given, and how wide a re-wrapped paragraph
-is. Other PDF software ignores
+objects came from and what opacity they were given, which drawings are shapes you drew
+(and their style), and how wide a re-wrapped paragraph is. Other PDF software ignores
 them.
 
 ## License

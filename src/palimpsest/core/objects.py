@@ -17,11 +17,12 @@ from collections import Counter
 
 import math
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 
 import pymupdf
 
+from palimpsest.core import shapes as S
 from palimpsest.core.content_filter import PointSet, filter_page
 from palimpsest.core.session import DocumentSession
 
@@ -71,6 +72,11 @@ class PageObject:
     # TEXT: underlines and strikethroughs drawn for the line (DRAWING objects): they go
     # with the text when it is deleted, moved or copied, and aren't selectable alone.
     decorations: tuple[PageObject, ...] = ()
+    # DRAWING: a shape drawn with Palimpsest (displayed coordinates), and its other
+    # drawings (arrowheads), which go with it like a text line's decorations. ``bbox``
+    # is the main path's box; ``display_bbox`` covers the parts too.
+    shape: S.Shape | None = None
+    parts: tuple[PageObject, ...] = ()
 
     @property
     def description(self) -> str:
@@ -80,6 +86,8 @@ class PageObject:
         if self.kind is Kind.IMAGE:
             w, h = self.pixel_size
             return f"Image {w}×{h} px" + ("" if self.xref else " (inline)")
+        if self.shape is not None:
+            return self.shape.label
         return "Shape"
 
     def same_as(self, other: PageObject) -> bool:
@@ -205,7 +213,8 @@ def find_decorations(page: pymupdf.Page, raw: dict | None = None,
     Each drawing belongs to one line at most."""
     raw = raw or raw_text(page)
     drawings = page.get_drawings() if drawings is None else drawings
-    bars = [(i, d) for i, d in enumerate(drawings) if _bar_like(d)]
+    _mains, in_shapes = S.match_drawings(page, drawings)   # drawn shapes are no underlines
+    bars = [(i, d) for i, d in enumerate(drawings) if _bar_like(d) and i not in in_shapes]
     found: dict[int, list[Decoration]] = {}
     if not bars:
         return found
@@ -331,9 +340,21 @@ def _list_drawings(session: DocumentSession, index: int) -> list[PageObject]:
     objects: list[PageObject] = []
     # Underlines and strikethroughs belong to their text (see find_decorations).
     taken = {d.shape.index for decos in decorations(session, index).values() for d in decos}
-    for i, drawing in enumerate(page.get_drawings()):
+    drawings = page.get_drawings()
+    shapes, in_shapes = S.match_drawings(page, drawings)
+    for i, drawing in enumerate(drawings):
         rect = pymupdf.Rect(drawing["rect"])
-        if (rect.width <= 0 and rect.height <= 0) or i in taken:
+        if i in shapes:
+            found, heads = shapes[i]
+            parts = tuple(_drawing_object(drawings[h], page, index, h) for h in heads)
+            obj = _drawing_object(drawing, page, index, len(objects))
+            box = pymupdf.Rect(obj.display_bbox)
+            for part in parts:
+                box |= pymupdf.Rect(part.display_bbox)
+            objects.append(replace(obj, display_bbox=tuple(box), hit_boxes=(tuple(box),),
+                                   shape=found.shape, parts=parts, outline_only=False))
+            continue
+        if (rect.width <= 0 and rect.height <= 0) or i in taken or i in in_shapes:
             continue
         objects.append(_drawing_object(drawing, page, index, len(objects)))
     return objects
@@ -379,6 +400,8 @@ def _hit(obj: PageObject, x: float, y: float) -> bool:
     if obj.kind is Kind.DRAWING:
         if not _inside(box, x, y, HIT_TOLERANCE):
             return False
+        if obj.shape is not None:
+            return S.hit(obj.shape, x, y, HIT_TOLERANCE)
         if obj.outline_only:
             # Stroked, unfilled shapes: only near their outline.
             inner = (box[0] + HIT_TOLERANCE, box[1] + HIT_TOLERANCE,
@@ -433,8 +456,11 @@ class TargetMatcher:
         self._image_boxes = [pymupdf.Rect(t.bbox) for t in self.images]
         self._path_boxes = [_path_boxes(t) for t in self.drawings]
         # The texts' underlines go with them (not counted: a missing one is no error).
+        # So do a shape's arrowheads.
         self._decoration_boxes = [box for t in self.texts for d in t.decorations
                                   for box in _path_boxes(d)]
+        self._decoration_boxes += [box for t in self.drawings for d in t.parts
+                                   for box in _path_boxes(d)]
         self.glyph_hits = 0
         self.image_hits = 0
         self.path_hits = [0] * len(self.drawings)

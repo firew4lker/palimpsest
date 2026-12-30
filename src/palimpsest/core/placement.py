@@ -30,6 +30,7 @@ import pymupdf
 
 from palimpsest.core import content_stream as cs
 from palimpsest.core import objects as O
+from palimpsest.core import shapes as S
 from palimpsest.core.content_filter import filter_page, page_transform, pdf_to_page
 from palimpsest.core.objects import Kind, ObjectError, PageObject
 from palimpsest.core.session import DocumentSession
@@ -55,6 +56,7 @@ class Fragment:
     text: str = ""                                  # the text lines, for other apps
     source: tuple[int, int] = (0, 0)                # (id of document, page index)
     pastes: int = field(default=0, compare=False)   # pastes so far (to cascade them)
+    shapes: list[dict] = field(default_factory=list)  # shapes.record()s, displayed
 
     @property
     def bbox(self) -> pymupdf.Rect:
@@ -65,7 +67,8 @@ class Fragment:
 
     def to_bytes(self) -> bytes:
         """Serialized for the system clipboard (MIME_TYPE)."""
-        header = json.dumps({"size": self.size, "boxes": self.boxes, "text": self.text})
+        header = json.dumps({"size": self.size, "boxes": self.boxes, "text": self.text,
+                             "shapes": self.shapes})
         return header.encode() + b"\n" + self.pdf
 
     @classmethod
@@ -73,7 +76,8 @@ class Fragment:
         header, _, pdf = bytes(data).partition(b"\n")
         info = json.loads(header)
         return cls(pdf=pdf, size=tuple(info["size"]), text=info.get("text", ""),
-                   boxes=[(k, tuple(b)) for k, b in info["boxes"]])
+                   boxes=[(k, tuple(b)) for k, b in info["boxes"]],
+                   shapes=[r for r in info.get("shapes", []) if isinstance(r, dict)])
 
 
 # --------------------------------------------------------------------- isolate
@@ -292,8 +296,36 @@ def _union(targets: Sequence[PageObject]) -> pymupdf.Rect:
     return box
 
 
+def _forget_shapes(doc: pymupdf.Document, page: pymupdf.Page, targets) -> None:
+    """Drop the targets' shape records from the forms they are drawn by now (they are
+    about to be isolated into a new form, which records them)."""
+    boxes = [pymupdf.Rect(S.boxes(t.shape)[0]) for t in targets if t.shape is not None]
+    if not boxes:
+        return
+    ctm, _ = page_transform(page)
+    for xref, _name, invoker, _bbox in page.get_xobjects():
+        info = _info(doc, xref) if invoker == 0 else {}
+        records = info.get("shapes")
+        if not records:
+            continue
+        to_display = _matrix(doc, xref) * ctm
+        kept = []
+        for rec in records:
+            try:
+                box = pymupdf.Rect(rec["box"]) * to_display
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not any(max(abs(a - b) for a, b in zip(box, t)) <= MATCH_TOLERANCE
+                       for t in boxes):
+                kept.append(rec)
+        if len(kept) != len(records):
+            info["shapes"] = kept
+            _set_info(doc, xref, info)
+
+
 def _move_on_page(doc, index, targets, move: pymupdf.Matrix) -> int:
     order = _drawing_order(doc[index], targets)
+    _forget_shapes(doc, doc[index], targets)
     copy = _isolate_here(doc, index, targets)
     try:
         page = doc[index]   # (adding a page invalidates earlier Page objects)
@@ -302,7 +334,7 @@ def _move_on_page(doc, index, targets, move: pymupdf.Matrix) -> int:
         xref = _place(doc, page, copy, move, after_events=order)
     finally:
         doc.delete_page(copy)
-    _mark(doc, xref, targets)
+    _mark(doc, xref, targets, ~page_transform(doc[index])[0])
     return xref
 
 
@@ -330,11 +362,17 @@ def _drawing_order(page: pymupdf.Page, targets) -> tuple[int, int] | None:
     return events["first"], events["others"]
 
 
-def _mark(doc: pymupdf.Document, xref: int, targets: Sequence[PageObject]) -> None:
+def _mark(doc: pymupdf.Document, xref: int, targets: Sequence[PageObject],
+          to_form: pymupdf.Matrix) -> None:
     """Record on our form what it holds: the targets' boxes (unrotated page coordinates)
-    as they were, i.e. at the identity matrix (the copy has the page's own geometry)."""
-    _set_info(doc, xref, {"matrix": [1, 0, 0, 1, 0, 0],
-                          "objects": [[t.kind.value, *t.bbox] for t in targets]})
+    as they were, i.e. at the identity matrix (the copy has the page's own geometry),
+    and the shapes among them (``to_form`` maps displayed coordinates to the form's)."""
+    info = {"matrix": [1, 0, 0, 1, 0, 0],
+            "objects": [[t.kind.value, *t.bbox] for t in targets]}
+    records = [S.record(t.shape, to_form) for t in targets if t.shape is not None]
+    if records:
+        info["shapes"] = records
+    _set_info(doc, xref, info)
 
 
 def _matrix(doc: pymupdf.Document, xref: int) -> pymupdf.Matrix:
@@ -681,7 +719,9 @@ def copy_objects(session: DocumentSession, targets: Sequence[PageObject]) -> Fra
              if t.kind is Kind.TEXT]
     return Fragment(pdf=pdf, size=size,
                     boxes=[(t.kind.value, tuple(t.display_bbox)) for t in targets],
-                    text="\n".join(texts), source=(id(session), index))
+                    text="\n".join(texts), source=(id(session), index),
+                    shapes=[S.record(t.shape, pymupdf.Matrix(pymupdf.Identity))
+                            for t in targets if t.shape is not None])
 
 
 def _on_page(obj: PageObject, index: int) -> PageObject:
@@ -736,7 +776,13 @@ def paste(session: DocumentSession, index: int, fragment: Fragment,
             doc.insert_pdf(source, annots=False, links=False)
             temp = doc.page_count - 1
             try:
-                _place(doc, doc[index], temp, _shift(dx, dy))
+                xref = _place(doc, doc[index], temp, _shift(dx, dy))
+                if fragment.shapes:
+                    # The form's coordinates are the fragment page's PDF coordinates.
+                    to_form = ~page_transform(doc[temp])[0]
+                    _set_info(doc, xref, {"matrix": [1, 0, 0, 1, 0, 0], "objects": [],
+                                          "shapes": [S.record_in(r, to_form)
+                                                     for r in fragment.shapes]})
                 _widen_forms(doc, doc[index])
             finally:
                 doc.delete_page(temp)

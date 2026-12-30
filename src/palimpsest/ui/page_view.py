@@ -17,10 +17,17 @@ without the objects and the objects follow the mouse (``placement.preview``); on
 release, or a moment after the last nudge, ``moveRequested`` asks the main window to
 move them. Shift while dragging keeps the move horizontal or vertical; Esc cancels.
 
-Resizing: a single selected image gets eight handles. Dragging a corner scales it
-keeping its proportions (Shift: freely), an edge stretches one side, Alt scales about
-the centre. The preview scales the moving objects' picture; on release
-``resizeRequested`` asks the main window to resize it (``placement.resize_objects``).
+Resizing: a single selected image or shape gets eight handles. Dragging a corner scales
+it keeping its proportions (Shift: freely), an edge stretches one side, Alt scales about
+the centre. The preview scales the moving objects' picture (a shape is drawn again, so
+its line width stays); on release ``resizeRequested`` asks the main window to resize
+it. A line or arrow has a handle at each end instead (Shift: 15° steps), and
+``shapeEndsRequested`` gives its new ends.
+
+Drawing: with a shape tool chosen (``set_tool``), dragging on a page draws that shape,
+previewed live in the style ``shape_for_tool`` gives (Shift: square, circle or 15°
+steps; Alt: from the centre; Esc cancels); a click without a drag makes a default-sized
+one. On release ``shapeDrawn`` asks the main window to draw it.
 
 Text editing: double-clicking text asks (``textEditRequested``) for an inline
 editor, which the main window opens with ``start_text_edit`` (one line) or
@@ -47,11 +54,13 @@ from PySide6.QtWidgets import (
 import pymupdf
 
 from palimpsest.core import objects, placement
+from palimpsest.core import shapes as S
 from palimpsest.core.objects import Kind, ObjectError, PageObject
 from palimpsest.core.session import DocumentSession
 from palimpsest.core.text_edit import Line
 from palimpsest.ui.imaging import render_pixmap
 from palimpsest.core.paragraph import Paragraph
+from palimpsest.ui.shape_tools import ShapePreviewItem
 from palimpsest.ui.text_overlay import ParagraphOverlay, TextOverlay
 
 PAGE_GAP = 12.0                 # points between and around pages
@@ -69,6 +78,7 @@ NUDGE_COMMIT_MS = 700           # nudges are applied this long after the last ke
 HANDLE_SIZE = 8                 # pixels: resize handles on a selected image
 HANDLE_GRAB = 6                 # pixels from a handle's centre that grab it
 HANDLES = [(0, 0), (0.5, 0), (1, 0), (1, 0.5), (1, 1), (0.5, 1), (0, 1), (0, 0.5)]
+LINE_ENDS = [("end", 0), ("end", 1)]   # a line's handles: its two ends
 
 
 class MovePreview:
@@ -191,6 +201,9 @@ class PageView(QGraphicsView):
     resizing = Signal(float, float)             # width, height in points, while dragging
     movePendingChanged = Signal(bool)
     overlayClicked = Signal(str, object)   # kind (objects.overlay_at), global QPoint   # a move is being shown, not yet applied
+    shapeDrawn = Signal(int, str, object, object)   # page, tool, two displayed points
+    shapeEndsRequested = Signal(object, object, object)  # line object, new ends
+    toolChanged = Signal(str)                       # "" (select) or a shape tool
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -255,6 +268,11 @@ class PageView(QGraphicsView):
         self._preview_item: QGraphicsPixmapItem | None = None
         # Set by the main window: things to do just before the right-click menu opens.
         self.before_context_menu = None
+        # Drawing shapes: the tool ("" = select), and the shape it would draw between
+        # two points (set by the main window: it knows the current style).
+        self._tool = ""
+        self.shape_for_tool = None
+        self._drawing: dict | None = None
 
     # ---------------------------------------------------------------- document
 
@@ -284,6 +302,7 @@ class PageView(QGraphicsView):
         self._rubber = None
         self._press = None
         self._last_click = None
+        self._drawing = None
         had_selection = bool(self._selection)
         self._selection = []
         if had_selection:
@@ -446,6 +465,14 @@ class PageView(QGraphicsView):
             self._finish_resize(apply=False)
             event.accept()
             return
+        if key == Qt.Key.Key_Escape and self._drawing is not None:
+            self.cancel_drawing()
+            event.accept()
+            return
+        if key == Qt.Key.Key_Escape and self._tool:
+            self.set_tool("")
+            event.accept()
+            return
         if key == Qt.Key.Key_Escape and self._move is not None:
             self.cancel_move()
             event.accept()
@@ -498,10 +525,16 @@ class PageView(QGraphicsView):
 
     @property
     def resizable(self) -> PageObject | None:
-        """The selected object that can be resized with handles (a single image)."""
-        if len(self._selection) == 1 and self._selection[0].kind is Kind.IMAGE:
+        """The selected object that can be resized with handles (a single image or
+        shape)."""
+        if len(self._selection) == 1 and (self._selection[0].kind is Kind.IMAGE
+                                          or self._selection[0].shape is not None):
             return self._selection[0]
         return None
+
+    @staticmethod
+    def _is_line(obj: PageObject | None) -> bool:
+        return obj is not None and obj.shape is not None and obj.shape.kind == S.LINE
 
     def _make_handles(self) -> None:
         for item, _where in self._handles:
@@ -514,7 +547,7 @@ class PageView(QGraphicsView):
         pen = QPen(SELECTION_COLOR, 1.0)
         pen.setCosmetic(True)
         half = HANDLE_SIZE / 2
-        for where in HANDLES:
+        for where in (LINE_ENDS if self._is_line(obj) else HANDLES):
             item = QGraphicsRectItem(-half, -half, HANDLE_SIZE, HANDLE_SIZE,
                                      self._items[obj.page])
             item.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
@@ -523,10 +556,15 @@ class PageView(QGraphicsView):
             item.setZValue(11)
             item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
             self._handles.append((item, where))
-        self._place_handles(_qrect(obj.display_bbox))
+        self._place_handles(_qrect(obj.display_bbox), obj.shape)
 
-    def _place_handles(self, box: QRectF) -> None:
-        for item, (fx, fy) in self._handles:
+    def _place_handles(self, box: QRectF, shape: S.Shape | None = None) -> None:
+        for item, where in self._handles:
+            if where[0] == "end":
+                if shape is not None:
+                    item.setPos(QPointF(*(shape.p1 if where[1] else shape.p0)))
+                continue
+            fx, fy = where
             item.setPos(box.left() + fx * box.width(), box.top() + fy * box.height())
 
     def _show_handles(self, shown: bool) -> None:
@@ -545,7 +583,9 @@ class PageView(QGraphicsView):
         return None
 
     @staticmethod
-    def _handle_cursor(where: tuple[float, float]) -> Qt.CursorShape:
+    def _handle_cursor(where: tuple) -> Qt.CursorShape:
+        if where[0] == "end":
+            return Qt.CursorShape.CrossCursor
         fx, fy = where
         if fx == 0.5:
             return Qt.CursorShape.SizeVerCursor
@@ -553,10 +593,11 @@ class PageView(QGraphicsView):
             return Qt.CursorShape.SizeHorCursor
         return Qt.CursorShape.SizeFDiagCursor if fx == fy else Qt.CursorShape.SizeBDiagCursor
 
-    def _begin_resize(self, where: tuple[float, float], pos: QPoint) -> None:
+    def _begin_resize(self, where: tuple, pos: QPoint) -> None:
         obj = self.resizable
         self._resize = {"where": where, "target": obj, "box": QRectF(_qrect(obj.display_bbox)),
-                        "pos": QPoint(pos), "preview": None, "new": None}
+                        "pos": QPoint(pos), "preview": None, "new": None, "shape": None,
+                        "drawn": None}
 
     def _resize_to(self, pos: QPoint, modifiers) -> None:
         drag = self._resize
@@ -572,13 +613,41 @@ class PageView(QGraphicsView):
                 return
             self._set_hover(None)
             drag["preview"] = MovePreview(self, drag["target"].page, [drag["target"]], shown)
+            if drag["target"].shape is not None:
+                # A shape is drawn again at its new size (its line width stays).
+                drag["preview"].objects.setVisible(False)
+                drag["drawn"] = ShapePreviewItem(drag["target"].shape,
+                                                 self._items[drag["target"].page])
             self._show_handles(True)
-        new = resized_box(drag["box"], drag["where"],
-                          self._local_point(drag["target"].page, pos),
-                          free=bool(modifiers & Qt.KeyboardModifier.ShiftModifier),
+        point = self._local_point(drag["target"].page, pos)
+        shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
+        shape = drag["target"].shape
+        if drag["where"][0] == "end":
+            p0, p1 = shape.p0, shape.p1
+            fixed = p0 if drag["where"][1] else p1
+            _a, moved = S.constrained(S.LINE, fixed, (point.x(), point.y()), even=shift)
+            new_shape = shape.moved(fixed, moved) if drag["where"][1] else \
+                shape.moved(moved, fixed)
+            drag["shape"] = new_shape
+            drag["drawn"].set_shape(new_shape)
+            outer = S.outer_box(new_shape)
+            for item in drag["preview"].outlines:
+                item.setRect(QRectF(outer.x0, outer.y0, outer.width, outer.height))
+            self._place_handles(QRectF(), new_shape)
+            self.resizing.emit(abs(moved[0] - fixed[0]), abs(moved[1] - fixed[1]))
+            return
+        new = resized_box(drag["box"], drag["where"], point, free=shift,
                           centred=bool(modifiers & Qt.KeyboardModifier.AltModifier))
         drag["new"] = new
-        drag["preview"].set_box(drag["box"], new)
+        if shape is not None:
+            drag["shape"] = S.fitted(shape, pymupdf.Rect(drag["target"].display_bbox),
+                                     pymupdf.Rect(new.left(), new.top(), new.right(),
+                                                  new.bottom()))
+            drag["drawn"].set_shape(drag["shape"])
+            for item in drag["preview"].outlines:
+                item.setRect(new)
+        else:
+            drag["preview"].set_box(drag["box"], new)
         self._place_handles(new)
         self.resizing.emit(new.width(), new.height())
 
@@ -590,7 +659,15 @@ class PageView(QGraphicsView):
             drag["preview"].remove(self.scene())
             for item in drag["preview"].outlines:
                 item.setRect(_qrect(drag["target"].display_bbox))
-        self._place_handles(drag["box"])
+        if drag["drawn"] is not None and drag["drawn"].scene() is not None:
+            self.scene().removeItem(drag["drawn"])
+        self._place_handles(drag["box"], drag["target"].shape)
+        if drag["where"][0] == "end":
+            moved = drag["shape"]
+            if apply and moved is not None and (moved.p0, moved.p1) != (
+                    drag["target"].shape.p0, drag["target"].shape.p1):
+                self.shapeEndsRequested.emit(drag["target"], moved.p0, moved.p1)
+            return
         new = drag["new"]
         if apply and new is not None and new != drag["box"]:
             self.resizeRequested.emit([drag["target"]],
@@ -599,6 +676,80 @@ class PageView(QGraphicsView):
     @property
     def is_resizing(self) -> bool:
         return self._resize is not None
+
+    # ---------------------------------------------------------------- drawing
+
+    @property
+    def tool(self) -> str:
+        return self._tool
+
+    def set_tool(self, tool: str) -> None:
+        """Choose a shape tool ("" for selecting objects)."""
+        if tool == self._tool:
+            return
+        self.cancel_drawing()
+        self._tool = tool
+        self._set_hover(None)
+        if tool:
+            self.viewport().setCursor(Qt.CursorShape.CrossCursor)
+        else:
+            self.viewport().unsetCursor()
+        self.toolChanged.emit(tool)
+
+    @property
+    def is_drawing(self) -> bool:
+        return self._drawing is not None
+
+    def _drawn_shape(self, end: QPointF | None, modifiers) -> S.Shape | None:
+        drawing = self._drawing
+        start = (drawing["start"].x(), drawing["start"].y())
+        kind = S.LINE if self._tool in ("line", "arrow") else self._tool
+        if end is None:
+            p0, p1 = S.default_points(kind, start)
+        else:
+            p0, p1 = S.constrained(
+                kind, start, (end.x(), end.y()),
+                even=bool(modifiers & Qt.KeyboardModifier.ShiftModifier),
+                centred=bool(modifiers & Qt.KeyboardModifier.AltModifier))
+        if self.shape_for_tool is None:
+            return None
+        return self.shape_for_tool(self._tool, p0, p1)
+
+    def _draw_to(self, pos: QPoint, modifiers) -> None:
+        drawing = self._drawing
+        if drawing["item"] is None and \
+                (pos - drawing["pos"]).manhattanLength() < DRAG_THRESHOLD:
+            return
+        shape = self._drawn_shape(self._local_point(drawing["index"], pos), modifiers)
+        if shape is None:
+            return
+        drawing["shape"] = shape
+        if drawing["item"] is None:
+            drawing["item"] = ShapePreviewItem(shape, self._items[drawing["index"]])
+        else:
+            drawing["item"].set_shape(shape)
+        box = shape.box
+        self.resizing.emit(box.width, box.height)
+
+    def _finish_drawing(self, apply: bool, modifiers=Qt.KeyboardModifier.NoModifier) -> None:
+        drawing, self._drawing = self._drawing, None
+        if drawing is None:
+            return
+        if drawing["item"] is not None and drawing["item"].scene() is not None:
+            self.scene().removeItem(drawing["item"])
+        if not apply:
+            return
+        if drawing["item"] is None:        # a click: a default-sized shape
+            self._drawing = drawing
+            shape = self._drawn_shape(None, modifiers)
+            self._drawing = None
+        else:
+            shape = drawing["shape"]
+        if shape is not None:
+            self.shapeDrawn.emit(drawing["index"], self._tool, shape.p0, shape.p1)
+
+    def cancel_drawing(self) -> None:
+        self._finish_drawing(apply=False)
 
     # ---------------------------------------------------------------- preview
 
@@ -838,6 +989,15 @@ class PageView(QGraphicsView):
             return
         self.setFocus()
         pos = event.position().toPoint()
+        if self._tool:
+            hit = self.page_at(pos)
+            if hit is not None:
+                self.commit_pending_move()
+                self.clear_selection()
+                self._drawing = {"index": hit[0], "start": QPointF(hit[1]),
+                                 "pos": QPoint(pos), "item": None, "shape": None}
+            event.accept()
+            return
         where = self.handle_at(pos) if self._move is None else None
         if where is not None:
             self._begin_resize(where, pos)
@@ -886,6 +1046,13 @@ class PageView(QGraphicsView):
         if self._resize is not None and event.buttons() & Qt.MouseButton.LeftButton:
             self._resize_to(pos, event.modifiers())
             event.accept()
+            return
+        if self._drawing is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            self._draw_to(pos, event.modifiers())
+            event.accept()
+            return
+        if self._tool:
+            super().mouseMoveEvent(event)
             return
         if self._drag is not None and event.buttons() & Qt.MouseButton.LeftButton:
             drag = self._drag
@@ -943,7 +1110,15 @@ class PageView(QGraphicsView):
             super().mouseReleaseEvent(event)
             return
         if event.button() == Qt.MouseButton.LeftButton and self._resize is not None:
+            if self._resize["preview"] is not None:    # where it was released, as held
+                self._resize_to(event.position().toPoint(), event.modifiers())
             self._finish_resize(apply=True)
+            event.accept()
+            return
+        if event.button() == Qt.MouseButton.LeftButton and self._drawing is not None:
+            if self._drawing["item"] is not None:     # where it was released, as held
+                self._draw_to(event.position().toPoint(), event.modifiers())
+            self._finish_drawing(apply=True, modifiers=event.modifiers())
             event.accept()
             return
         if event.button() == Qt.MouseButton.LeftButton and self._drag is not None:
@@ -976,6 +1151,9 @@ class PageView(QGraphicsView):
             if self._over_editor(event.position().toPoint()):
                 super().mouseDoubleClickEvent(event)  # select a word in the editor
             event.accept()
+            return
+        if self._tool:
+            event.accept()       # (the first click already drew the shape)
             return
         pos = event.position().toPoint()
         found = self.candidates_at(pos)

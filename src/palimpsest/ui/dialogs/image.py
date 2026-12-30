@@ -1,4 +1,4 @@
-"""Dialogs for images and other objects: Image Size and Opacity."""
+"""Dialogs for images and other objects: Size and Opacity."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ class ImageSizeDialog(QDialog):
     def __init__(self, width: float, height: float, unit: str = "mm",
                  parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Image Size")
+        self.setWindowTitle("Size")
         self._ratio = width / height if height > 0 else 1.0
         self._unit = unit if unit in UNITS else "mm"
         self._updating = False

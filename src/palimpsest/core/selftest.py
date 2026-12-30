@@ -1,8 +1,9 @@
 """``palimpsest --self-test``: check that a build (e.g. the AppImage) works end to end.
 
 Creates a small PDF, then opens it, edits text in the original and in a fallback font,
-formats it, inserts, resizes, fades and reorders an image, deletes an image and a page, saves, and reads the result back. Prints one line per check;
-returns 0 if all pass. Uses no Qt, so it shows what the PDF/font stack can do on its own.
+formats it, inserts, resizes, fades and reorders an image, draws, restyles and resizes
+shapes, deletes an image and a page, saves, and reads the result back. Prints one line
+per check; returns 0 if all pass. Uses no Qt, so it shows what the PDF/font stack can do on its own.
 """
 
 from __future__ import annotations
@@ -94,6 +95,24 @@ def run(folder: Path | None = None, out: Callable[[str], None] = print) -> int:
         assert len(s.doc[0].get_images()) == 1
         return "insert, resize, opacity, send to back"
 
+    def shape_tools():
+        from palimpsest.core import drawing, shapes
+        s = state["s"]
+        style = shapes.Style(stroke=(0.8, 0.1, 0.1), width=2, heads="end")
+        [arrow] = drawing.draw_shape(s, 0, shapes.Shape(shapes.LINE, (72, 300), (200, 340),
+                                                        style))
+        [box] = drawing.draw_shape(s, 0, shapes.Shape(
+            shapes.ROUNDED, (250, 280), (380, 360),
+            shapes.Style(stroke=(0, 0, 0), fill=(1, 0.9, 0.3), width=3, dash="dash")))
+        [box] = drawing.restyle(s, [box], fill=(0.6, 0.8, 1.0))
+        [box] = drawing.resize_shape(s, box, (250, 280, 450, 400))
+        assert box.shape.style.width == 3 and len(arrow.parts) == 1
+        listed = [o for o in objects.page_objects(s, 0) if o.shape is not None]
+        assert len(listed) == 2, listed
+        s.undo()
+        s.undo()
+        return "arrow, rounded rectangle, restyle, resize"
+
     def delete_image():
         s = state["s"]
         image = objects.image_objects(s, 0)[0]
@@ -116,6 +135,7 @@ def run(folder: Path | None = None, out: Callable[[str], None] = print) -> int:
     for name, step in [("open", open_doc), ("edit text, same font", edit_same_font),
                        ("edit text, fallback font", edit_fallback),
                        ("format text", format_text), ("image tools", image_tools),
+                       ("shape tools", shape_tools),
                        ("delete image", delete_image), ("delete page", delete_page),
                        ("save and reopen", save_and_reopen)]:
         check(name, step)

@@ -134,6 +134,8 @@ PDF Editor/                     # the repository folder
 │   │   ├── watermarks.py      # watermark detectors, removal, previews
 │   │   ├── placement.py       # move / resize / cut / copy / paste objects, insert
 │   │   │                      # images, opacity, stacking order, previews
+│   │   ├── shapes.py          # shape geometry, PDF operators, hit-testing, records
+│   │   ├── drawing.py         # draw / restyle / resize shapes (their forms)
 │   │   ├── content_stream.py  # pikepdf operator editing: marked content, Do,
 │   │   │                      # drawing-order insertion points
 │   │   └── selftest.py        # end-to-end check of a build (--self-test)
@@ -143,11 +145,13 @@ PDF Editor/                     # the repository folder
 │       ├── thumbnails.py      # sidebar with drag & drop reordering
 │       ├── text_overlay.py    # inline line / paragraph editors over the PDF text
 │       ├── format_bar.py      # font, size, B/I/U/S, colour bar over the editors
+│       ├── shape_tools.py     # tool icons, shape preview, colour buttons, style
+│       │                      # controls and the Shape Style dialog
 │       ├── preferences.py     # Preferences (QSettings) and its dialog
 │       ├── shortcuts.py       # shortcut overrides, conflicts, shortcuts dialog
 │       ├── errors.py          # log file, error dialog, crash detection
 │       ├── notice.py          # notice bar above the page (signed documents)
-│       └── dialogs/           # watermarks.py (review dialog), image.py (Image Size,
+│       └── dialogs/           # watermarks.py (review dialog), image.py (Size,
 │                              # Opacity)
 ├── packaging/                 # .desktop, AppStream metadata, PyInstaller spec,
 │                              # build_appimage.sh
@@ -485,6 +489,37 @@ still be edited, deleted and moved again, at full quality.
 - Handles resize a single image; other objects and rotation aren't offered yet (the
   matrix would allow both).
 
+### 4.7a Drawing shapes (`shapes.py`, `drawing.py`)
+
+- **A shape** is a kind (line, rectangle, rounded rectangle, ellipse; an arrow is a line
+  with arrowheads), two points in displayed page coordinates and a style (outline and
+  fill colour or none, width, dash style, corner radius, arrowheads). `shapes.paths`
+  turns it into path segments; the PDF operators and the Qt preview are both made from
+  them, so what is previewed is what is drawn.
+- **Its own form:** each new shape is a placed form (`/PDFEditorPlaced`) whose content is
+  in displayed coordinates; its `/Matrix` is the inverse of MuPDF's page transform, so
+  rotated and cropped pages need nothing special. Moving it alone changes the `/Matrix`
+  only; opacity and arrange work on it as on any object.
+- **Records:** the form's info records the shape (kind, points, style, and the boxes of
+  its drawings) in the form's own coordinates, so they follow the `/Matrix`. When a shape
+  is isolated with other objects (a move together, a copy), the new form records it in
+  turn and the old form forgets it; a copied fragment carries the records to the paste.
+  `objects` matches the records of forms drawn by the page against MuPDF's drawings by
+  box, type, colours and width, and lists a shape as **one** drawing object with its
+  arrowheads as parts (like a text line's underlines). The underline detector skips
+  shapes.
+- **MuPDF boxes:** with miter joins MuPDF's content filter reports a stroked path's box
+  widened by the miter limit, and a path of several subpaths in pieces. So shapes use
+  round joins (plain rectangles, `re`, keep sharp corners, which MuPDF handles exactly),
+  and an arrowhead is a filled triangle of its own (no outline), with the line ending
+  inside it.
+- **Changing a shape** rewrites its form's content from the changed shape (a shape that
+  shares a form is first isolated where it is, keeping its stacking order); the form's
+  transparency group and opacity are kept. Resizing redraws the shape at the new size,
+  so the line width and arrowheads keep their size.
+- **Hit-testing** follows the geometry: near a line or outline (tolerance plus half the
+  width), inside a fill or an arrowhead.
+
 ### 4.8 Preferences, shortcuts, error reporting, packaging
 **Preferences** (`ui/preferences.py`, Edit ▸ Preferences…, Ctrl+,): one `Preferences`
 dataclass, each field stored in QSettings (`view/zoom`, `edit/fit`, …); values that can't
@@ -782,7 +817,7 @@ Limits: annotations (stamps, fields, comments) are always drawn above page conte
 nothing goes above them; rotating images is out of scope for this phase (the matrix
 would allow it later); the drag preview shows the objects on top.
 
-### Phase 10 — Drawing shapes (G12)
+### Phase 10 — Drawing shapes (G12) ✔ done
 Draw lines, arrows, rectangles, rounded rectangles and ellipses on the page, with an
 outline colour, a fill colour (or none) for closed shapes, and a line width. Shapes are
 page content, not annotations (annotation authoring stays a non-goal): once drawn they
@@ -850,6 +885,37 @@ Limits planned: the style controls are for shapes drawn in Palimpsest; restyling
 drawings already in a PDF is not part of this phase. No freehand drawing, polygons,
 connectors or text inside shapes. Shapes are not rotated (see the note on rotation after
 Phase 9).
+
+- ✅ Done as planned, see §4.7a. Differences:
+  - The tools are in a new **Insert** menu (Insert ▸ Shape), and Insert Image moved
+    there from the Edit menu. Format ▸ Image Size is now **Size…**, for shapes too.
+  - The style controls sit on the Shapes toolbar (its own row), always shown and
+    enabled with a document open, rather than a bar that appears and disappears: with
+    no shape selected they set the next shape's style.
+  - An arrow is a line with arrowheads (Arrow is a tool, not a separate kind), so a
+    line's arrowheads can be switched on and off later.
+  - Style changes to selected shapes don't change the style of the next shape.
+- Found on the way: a record left on a group form after its shape had been restyled out
+  of it described the old style; records are now checked against the drawing's colours
+  and width, and isolating a shape removes its record from the form it came from. While
+  drawing and resizing, Shift and Alt are also read when the mouse button is released.
+- ✅ 511 tests pass (`test_shapes.py`, `test_shapes_ui.py`). Each kind renders as drawn
+  on a plain page and on a rotated, cropped one (fill, outline, outside, rounded
+  corners, arrowheads); dashes and dots leave gaps; arrowheads at the chosen ends. An
+  arrow is one object: moving moves its heads, deleting removes them, opacity 0 hides
+  them all; arrange, copy and paste (also through the clipboard format) keep shapes,
+  and a pasted shape can be restyled. Text extraction is unchanged; a line under text
+  is not taken for an underline; a diagonal line and an outlined ellipse are hit only
+  on what is drawn. Restyling changes only what is asked and restyling back renders
+  identically; resizing keeps a 2 pt outline 2 pt and arrowheads their size; restyling
+  after a move together with text, and opacity after restyling, work; shapes survive
+  saving and reopening; invalid shapes are refused. UI: every tool by dragging, Shift
+  and Alt, a click, Esc, a double-clicked tool kept, the Insert menu and shortcut
+  labels, tools off while editing text, the style remembered for the next shape and
+  applied to selected shapes, controls that don't apply greyed, the dialog changing only
+  edited fields, the colour palette, More… and recent colours, handle resizes keeping
+  the width, line end handles with 15° steps, Esc cancelling, the Size dialog on shapes.
+  Saved files pass `qpdf --check`; the self-test has a shapes step.
 
 ## 6. Testing strategy
 - **Unit tests** on `core/` against generated fixtures, with no GUI.
