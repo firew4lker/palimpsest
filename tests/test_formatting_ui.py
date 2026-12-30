@@ -247,3 +247,37 @@ def test_clicking_the_bar_in_the_paragraph_editor(open_win, active, qapp):
     fmts = F.paragraph_formats(para)
     i = para.text.index("whole block")
     assert all(f.bold for f in fmts[i:i + 11])
+
+
+def _on_screen(view, proxy):
+    """A proxy's bounds in viewport pixels."""
+    return proxy.deviceTransform(view.viewportTransform()).mapRect(proxy.boundingRect())
+
+
+@pytest.mark.parametrize("fixture, text, paragraph", [
+    ("plain_text", "Bold line in Helvetica-Bold.", False),
+    ("text_layout", "Diagonal line of text", False),        # rotated 45°
+    ("text_layout", "Diagonal line of text", True),
+    ("rotated_pages", "Rotation 90", False),                # pages shown rotated
+    ("rotated_pages", "Rotation 180", False),
+    ("rotated_pages", "Rotation 270", False),
+])
+def test_the_bar_sits_above_the_editor_on_screen(open_win, qapp, fixture, text, paragraph):
+    """The bar is never rotated: on a slanted or upside-down line it must still go
+    above the editor and its note as shown, not across the text."""
+    win = open_win(fixture)
+    obj = next(o for p in range(win.session.page_count)
+               for o in O.text_objects(win.session, p) if o.text == text)
+    assert (win.edit_paragraph if paragraph else win.edit_text)(obj)
+    qapp.processEvents()
+    overlay, view = win.page_view.text_overlay, win.page_view
+    bar = _on_screen(view, overlay._bar_proxy)
+    editor = _on_screen(view, overlay.proxy)
+    assert bar.bottom() <= editor.top() + 0.5, (bar, editor)
+    if overlay.info.isVisible():
+        assert bar.bottom() <= _on_screen(view, overlay.info_proxy).top() + 0.5
+    # Close to it, too: left-aligned with the editor's box and just above it.
+    assert bar.left() == pytest.approx(min(editor.left(), _on_screen(
+        view, overlay.info_proxy).left() if overlay.info.isVisible() else editor.left()), abs=1)
+    QTest.keyClick(overlay.editor, Qt.Key.Key_Escape)
+    process_until(qapp, lambda: win.page_view.text_overlay is None)

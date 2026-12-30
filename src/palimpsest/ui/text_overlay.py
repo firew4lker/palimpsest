@@ -278,12 +278,21 @@ class _Formatting:
         self.editor.selectionChanged.connect(self._sync_bar)
         self._sync_bar()
 
-    def _place_bar(self, x: float, top: float) -> None:
-        """Put the bar above (x, top) in overlay coordinates, unscaled on screen."""
+    def _place_bar(self) -> None:
+        """Put the bar just above the editor and its note as they appear on screen.
+
+        The bar is never rotated or scaled (it ignores transformations), while the
+        editor follows the line's direction. So it goes above the top-left of the
+        editor's on-screen bounds: for a straight line that is the editor's own corner;
+        for a slanted one, a corner in the editor's own (rotated) frame would put the
+        level bar across the text."""
         if self.bar is None:
             return
         self.bar.adjustSize()
-        self._bar_proxy.setPos(x, top)
+        box = self.proxy.mapRectToScene(self.proxy.boundingRect())
+        if self.info.isVisible():
+            box |= self.info_proxy.mapRectToScene(self.info_proxy.boundingRect())
+        self._bar_proxy.setPos(self.mapFromScene(box.topLeft()))
         self._bar_proxy.setTransform(QTransform.fromTranslate(0, -self.bar.height() - 3))
 
     def _sync_bar(self) -> None:
@@ -507,7 +516,7 @@ class TextOverlay(_Formatting, QGraphicsObject):
         self.info.adjustSize()
         top = self.proxy.pos().y()
         self.info_proxy.setPos(0, top - self.info.height() - 1)
-        self._place_bar(0, top - (self.info.height() + 1 if self.info.isVisible() else 0))
+        self._place_bar()
 
     # ---------------------------------------------------------------- state
 
@@ -755,8 +764,7 @@ class ParagraphOverlay(_Formatting, QGraphicsObject):
         self.info.adjustSize()
         top = self.proxy.pos().y()
         self.info_proxy.setPos(self._left, top - self.info.height() - 1)
-        self._place_bar(self._left,
-                        top - (self.info.height() + 1 if self.info.isVisible() else 0))
+        self._place_bar()
 
     # ---------------------------------------------------------------- state
 
