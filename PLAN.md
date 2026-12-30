@@ -625,6 +625,13 @@ AppImage runs on that and newer distributions):
   Arch and Fedora, with only a desktop's basic libraries installed. There the bundled
   libraries are older than the system's, which Ubuntu 22.04 can't show; this job fails
   v0.1.1 (no fonts found) and v0.1.4 (no start), checked locally with podman.
+- **Windows** (`windows`, informational): on Windows Server with Python 3.14 and qpdf,
+  the import-order checks (PyMuPDF or onnxruntime imported before Qt crashed the Qt
+  import on Windows 10; Qt first is fine, so `app.py` and `tests/conftest.py` import Qt
+  first), the self-test, a 15-second window start and the test suite. Windows isn't
+  supported yet (fonts come from fontconfig), so its failures don't fail the run and
+  releases don't wait for it. `scripts/test-windows.ps1` does the same in a Windows
+  10/11 VM and zips the results.
 - On a tag `v*`: the same, then a GitHub release with the AppImage and generated notes,
   only if every job passed.
 - **Making a release:** set the version in `pyproject.toml`, `palimpsest/__init__.py`,
