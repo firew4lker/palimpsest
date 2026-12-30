@@ -625,13 +625,6 @@ AppImage runs on that and newer distributions):
   Arch and Fedora, with only a desktop's basic libraries installed. There the bundled
   libraries are older than the system's, which Ubuntu 22.04 can't show; this job fails
   v0.1.1 (no fonts found) and v0.1.4 (no start), checked locally with podman.
-- **Windows** (`windows`, informational): on Windows Server with Python 3.14 and qpdf,
-  the import-order checks (PyMuPDF or onnxruntime imported before Qt crashed the Qt
-  import on Windows 10; Qt first is fine, so `app.py` and `tests/conftest.py` import Qt
-  first), the self-test, a 15-second window start and the test suite. Windows isn't
-  supported yet (fonts come from fontconfig), so its failures don't fail the run and
-  releases don't wait for it. `scripts/test-windows.ps1` does the same in a Windows
-  10/11 VM and zips the results.
 - On a tag `v*`: the same, then a GitHub release with the AppImage and generated notes,
   only if every job passed.
 - **Making a release:** set the version in `pyproject.toml`, `palimpsest/__init__.py`,
@@ -999,12 +992,15 @@ Phase 9).
 ### After Phase 10 — Publishing ✔ done
 - Public repository on GitHub with the AGPL-3.0 `LICENSE`, a README with the name's
   story and screenshots (`docs/screenshots/make_screenshots.py`), and the CI workflow
-  above. Releases v0.1.0 to v0.1.4 (only v0.1.4 is kept):
+  above. Releases v0.1.0 to v0.1.6 (only v0.1.6 is kept):
   - 0.1.1: PNG `.DirIcon`; workflow actions on Node.js 24.
   - 0.1.2: the AppImage finds installed fonts on newer systems (library path restored for
     child processes); self-test step "installed fonts".
   - 0.1.3: fontconfig and FreeType come from the host (no more config warnings).
   - 0.1.4: the format bar stays clear of slanted and rotated lines.
+  - 0.1.5: expat comes from the host (0.1.4 didn't start with fontconfig 2.19); CI tests
+    the AppImage on the latest Arch and Fedora.
+  - 0.1.6: saving over a file keeps `name.pdf.bak` by default.
 - Arch Linux PKGBUILDs `palimpsest-git` and `palimpsest-bin`, and the FreeType 2.15.0
   rotated-text bug tracked down (reproduced with a 1-line page; correct with FreeType
   2.14.3 preloaded; only angles near the diagonals fail).
@@ -1012,6 +1008,30 @@ Phase 9).
   Arch, `palimpsest-git`'s `check()` passes (509, 2 deselected), and `palimpsest-bin`
   0.1.4, built from the real release, passes its self-test (304 font families) and opens
   its window with no fontconfig warnings.
+
+### Windows — tried, not supported for now
+Tried on Windows 10 in a VM (`scripts/test-windows.ps1`: Python, the code and qpdf in one
+folder; the version, the self-test, import-order checks, a window start and the tests,
+zipped) and briefly in CI (an informational `windows-latest` job, removed again: until
+the font lookup works it only fails, and its tests hung).
+- **Works:** installing (all dependencies have Windows wheels), starting, the window;
+  6 of the self-test's 10 steps (open, edit text in its own font, image and shape tools,
+  delete an image or a page).
+- **Import order:** PyMuPDF or onnxruntime imported before Qt makes the Qt import crash
+  (access violation), most likely an older `msvcp140.dll` that Qt then uses; Qt first is
+  fine. `app.py` and `tests/conftest.py` import Qt first, and a test checks it. On
+  `windows-latest` (newer C++ runtimes installed) no order crashed.
+- **Fonts:** installed fonts are found with fontconfig (`fc-match`, `fc-list`), which
+  Windows doesn't have, so the self-test's "installed fonts" step fails, and fallback
+  fonts fail (3 more steps).
+- **Tests:** the fixtures need `fc-match` and DejaVu Sans, so most tests can't be set up
+  (errors, not failures); on `windows-latest` the suite then hung around
+  `test_polish.py::test_cancelled_preferences_change_nothing`, cause not found.
+- **Needed for a Windows version:** (1) a font lookup without fontconfig, reading
+  `C:\Windows\Fonts` with fontTools into the same family → file list (also useful for
+  macOS); (2) fixtures without fontconfig, and the hang found (pytest's
+  `faulthandler_timeout`, a job time limit); (3) a PyInstaller build made in CI; (4)
+  code signing, or Windows warns about an unknown publisher.
 
 ## 6. Testing strategy
 - **Unit tests** on `core/` against generated fixtures, with no GUI.
