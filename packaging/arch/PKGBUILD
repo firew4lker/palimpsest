@@ -31,10 +31,11 @@ build() {
 
 check() {
     cd "$_pkgname"
-    # Two render-comparison tests are skipped: Arch's system MuPDF (libmupdf
-    # 1.28.7-2 with freetype2 2.15.0) draws rotated text as black shapes, even in
-    # files Palimpsest hasn't touched, so the before/after renders differ. The
-    # PyPI build of PyMuPDF (used by the AppImage) draws them correctly.
+    # Two render-comparison tests are skipped: FreeType 2.15.0 has a regression
+    # (fixed upstream in commit 05f343a, not yet released) that makes MuPDF draw
+    # text rotated near 45/135/225/315 degrees as black shapes, even in files
+    # Palimpsest hasn't touched, so the before/after renders differ. With
+    # FreeType 2.14.3, or the PyPI build of PyMuPDF, they pass.
     PYTHONPATH="$PWD/src" QT_QPA_PLATFORM=offscreen python -m pytest -q \
         --deselect "tests/test_placement.py::test_move_and_back_renders_identically[text_layout]" \
         --deselect "tests/test_placement.py::test_move_and_back_renders_identically[wm_ocg]"

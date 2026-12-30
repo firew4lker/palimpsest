@@ -91,9 +91,11 @@ makepkg -si
 Run it again to update to the latest version. Start Palimpsest from your application
 menu, or with `palimpsest file.pdf`.
 
-Arch's MuPDF package currently draws rotated text, such as diagonal watermarks, as
-black shapes (seen with libmupdf 1.28.7-2), so Palimpsest installed this way shows it
-too. The AppImage has its own MuPDF and draws rotated text correctly.
+FreeType 2.15.0, which Arch currently ships, has a bug that makes MuPDF draw text
+rotated near 45°, 135°, 225° or 315° (such as diagonal watermarks) as large black
+shapes. Palimpsest installed this way shows it on screen until Arch's `freetype2` has
+the fix (upstream commit 05f343a). Saved files are not affected, and the AppImage,
+which has its own FreeType, draws the text correctly.
 
 ## Setup (from source)
 
