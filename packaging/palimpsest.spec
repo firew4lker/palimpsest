@@ -89,7 +89,19 @@ def prune_libraries(binaries):
             or b[0].startswith("libpython")]
 
 
-a.binaries = prune_libraries([b for b in a.binaries if wanted(b)])
+# Fontconfig and FreeType come from the host system (as the AppImage project's
+# exclude list recommends): fontconfig must be the system's own to read the system's
+# font configuration (an older bundled one misreads newer config files), and the
+# system's fontconfig needs a FreeType at least as new as itself. Only Qt uses them,
+# for the interface; MuPDF has its own FreeType built in for drawing pages.
+HOST_LIBRARIES = {"libfontconfig.so.1", "libfreetype.so.6"}
+
+
+def bundled(entry):
+    return entry[0].replace("\\", "/").rsplit("/", 1)[-1] not in HOST_LIBRARIES
+
+
+a.binaries = prune_libraries([b for b in a.binaries if wanted(b) and bundled(b)])
 a.datas = [d for d in a.datas if wanted(d)]
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="palimpsest",

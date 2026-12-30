@@ -70,11 +70,11 @@ page (or the latest build from its
 under Artifacts). Make it executable and run it:
 
 ```bash
-chmod +x Palimpsest-0.1.2-x86_64.AppImage
-./Palimpsest-0.1.2-x86_64.AppImage
+chmod +x Palimpsest-0.1.3-x86_64.AppImage
+./Palimpsest-0.1.3-x86_64.AppImage
 ```
 
-You can pass a PDF to open: `./Palimpsest-0.1.2-x86_64.AppImage report.pdf`.
+You can pass a PDF to open: `./Palimpsest-0.1.3-x86_64.AppImage report.pdf`.
 
 The AppImage needs a glibc at least as new as the system it was built on; the published
 builds are made on Ubuntu 22.04. If it doesn't start on an older distribution, build it
@@ -105,7 +105,7 @@ downloads `appimagetool` and the AppImage runtime from the AppImage project's Gi
 releases into `build/tools/`. Check a build with:
 
 ```bash
-./dist/Palimpsest-0.1.2-x86_64.AppImage --self-test
+./dist/Palimpsest-0.1.3-x86_64.AppImage --self-test
 ```
 
 ## Dependencies
@@ -127,8 +127,10 @@ Optional:
   fontconfig to find the closest installed font. Without it, only the document's own
   fonts and the 14 standard PDF fonts (Helvetica, Times, Courier…) are available.
 
-The AppImage bundles Python, Qt and all the libraries above. From the system it only needs
-glibc and, optionally, fontconfig and fonts.
+The AppImage bundles Python, Qt and all the libraries above. From the system it needs
+glibc, the fontconfig and FreeType libraries (part of every desktop; it uses the
+system's own, so the interface follows your font settings), and, optionally,
+fontconfig's `fc-match` and `fc-list` tools and installed fonts.
 
 ### To develop and test
 
