@@ -21,3 +21,30 @@ def test_core_does_not_import_qt():
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(
         p for p in (str(SRC), os.environ.get("PYTHONPATH", "")) if p))
     assert subprocess.run([sys.executable, "-c", code], env=env).returncode == 0
+
+
+def test_frozen_build_gives_children_the_original_library_path():
+    from palimpsest.app import restore_system_library_path
+    bundle = "/opt/palimpsest/_internal"
+    # PyInstaller saved the user's own value: it comes back as it was.
+    env = {"LD_LIBRARY_PATH": f"{bundle}:/home/me/lib", "LD_LIBRARY_PATH_ORIG": "/home/me/lib"}
+    restore_system_library_path(env, bundle)
+    assert env == {"LD_LIBRARY_PATH": "/home/me/lib"}
+    # There was none: the bundle's entry goes, and the variable with it.
+    env = {"LD_LIBRARY_PATH": bundle + "/", "PATH": "/usr/bin"}
+    restore_system_library_path(env, bundle)
+    assert env == {"PATH": "/usr/bin"}
+    # Other entries without a saved original are kept.
+    env = {"LD_LIBRARY_PATH": f"{bundle}:/usr/local/lib"}
+    restore_system_library_path(env, bundle)
+    assert env == {"LD_LIBRARY_PATH": "/usr/local/lib"}
+
+
+def test_self_test_reports_a_bundle_on_the_library_path(monkeypatch, tmp_path):
+    from palimpsest.core import selftest
+    bundle = tmp_path / "bundle"
+    monkeypatch.setattr(sys, "_MEIPASS", str(bundle), raising=False)
+    monkeypatch.setenv("LD_LIBRARY_PATH", str(bundle))
+    lines = []
+    assert selftest.run(tmp_path, out=lines.append) == 1
+    assert any(line.startswith("FAIL  installed fonts") for line in lines)

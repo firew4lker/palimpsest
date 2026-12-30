@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from importlib import resources
+from typing import MutableMapping
 
 from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtGui import QIcon
@@ -35,8 +37,33 @@ def migrate_settings(new: QSettings, old: QSettings) -> int:
     return len(keys)
 
 
+def restore_system_library_path(environ: MutableMapping[str, str], bundle: str) -> None:
+    """Undo the frozen build's LD_LIBRARY_PATH for the programs Palimpsest starts.
+
+    PyInstaller's bootloader puts the bundle's own libraries first on LD_LIBRARY_PATH
+    (saving the original as LD_LIBRARY_PATH_ORIG). The dynamic loader reads it only
+    once, at start-up, so this process keeps its bundled libraries; but child
+    processes inherit the variable, so system programs such as fc-match, fc-list or
+    xdg-open would load the bundle's older libraries and fail (fontconfig: "undefined
+    symbol"). Restore the original for them.
+    """
+    original = environ.pop("LD_LIBRARY_PATH_ORIG", None)
+    if original is not None:
+        environ["LD_LIBRARY_PATH"] = original
+        return
+    bundle = os.path.normpath(bundle)
+    kept = [part for part in environ.get("LD_LIBRARY_PATH", "").split(os.pathsep)
+            if part and os.path.normpath(part) != bundle]
+    if kept:
+        environ["LD_LIBRARY_PATH"] = os.pathsep.join(kept)
+    else:
+        environ.pop("LD_LIBRARY_PATH", None)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv if argv is None else argv
+    if getattr(sys, "frozen", False):
+        restore_system_library_path(os.environ, getattr(sys, "_MEIPASS", ""))
     if "--version" in argv[1:]:
         print(f"Palimpsest {__version__}")
         return 0

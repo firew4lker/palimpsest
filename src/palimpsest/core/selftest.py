@@ -1,6 +1,6 @@
 """``palimpsest --self-test``: check that a build (e.g. the AppImage) works end to end.
 
-Creates a small PDF, then opens it, edits text in the original and in a fallback font,
+Creates a small PDF, then opens it, checks that installed fonts can be found, edits text in the original and in a fallback font,
 formats it, inserts, resizes, fades and reorders an image, draws, restyles and resizes
 shapes, deletes an image and a page, saves, and reads the result back. Prints one line
 per check; returns 0 if all pass. Uses no Qt, so it shows what the PDF/font stack can do on its own.
@@ -8,6 +8,8 @@ per check; returns 0 if all pass. Uses no Qt, so it shows what the PDF/font stac
 
 from __future__ import annotations
 
+import os
+import sys
 import tempfile
 import traceback
 from collections.abc import Callable
@@ -15,7 +17,7 @@ from pathlib import Path
 
 import pymupdf
 
-from palimpsest.core import objects, pages, text_edit
+from palimpsest.core import fonts, objects, pages, text_edit
 from palimpsest.core.session import DocumentSession
 
 
@@ -132,7 +134,19 @@ def run(folder: Path | None = None, out: Callable[[str], None] = print) -> int:
             doc[0].get_pixmap(dpi=72)
         return str(saved)
 
-    for name, step in [("open", open_doc), ("edit text, same font", edit_same_font),
+    def system_fonts():
+        # The frozen build must not hand its own libraries to fc-match and fc-list.
+        bundle = getattr(sys, "_MEIPASS", None)
+        if bundle:
+            path = os.environ.get("LD_LIBRARY_PATH", "").split(os.pathsep)
+            assert os.path.normpath(bundle) not in map(os.path.normpath, filter(None, path)), \
+                "the bundle's libraries are on LD_LIBRARY_PATH for child processes"
+        families = fonts.installed_families()
+        assert families, "fc-list found no installed fonts"
+        return f"{len(families)} font families"
+
+    for name, step in [("open", open_doc), ("installed fonts", system_fonts),
+                       ("edit text, same font", edit_same_font),
                        ("edit text, fallback font", edit_fallback),
                        ("format text", format_text), ("image tools", image_tools),
                        ("shape tools", shape_tools),

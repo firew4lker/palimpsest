@@ -137,7 +137,7 @@ distributions at least as new as the one it was built on (build on an older dist
 for wider compatibility). Check a build with:
 
 ```bash
-./dist/Palimpsest-0.1.1-x86_64.AppImage --self-test
+./dist/Palimpsest-0.1.2-x86_64.AppImage --self-test
 ```
 
 ## Troubleshooting
