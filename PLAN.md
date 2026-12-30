@@ -806,4 +806,5 @@ would allow it later); the drag preview shows the objects on top.
 | Python 3.14 wheel availability | Setup friction | Fall back to the Arch system package |
 | Underlines found by shape | A thin bar under text that isn't an underline moves with it | Only bars close under or through the text and not much longer than it; table rules are excluded; undo |
 | Simulated bold/italic | Looks cruder than a real face | Used only when neither the page nor the system has the face; the editor label says so |
+| Placed forms clip to their /BBox | Parts of objects cut off at the page edge | Far-reaching BBox (`FORM_REACH`); older forms widened on the next change; regression tests and a fuzz run |
 | AppImage built on a rolling distro | Won't start on older distros (glibc) | Build on the oldest target distro; `--self-test` to check |

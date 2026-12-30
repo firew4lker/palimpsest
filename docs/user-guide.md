@@ -217,6 +217,11 @@ Each move is one undo step. Moved objects stay real PDF content: they can be edi
 deleted and moved again at full quality, and they keep their place in the stacking order
 (something that was behind another object stays behind it).
 
+Objects may hang over the edge of the page. The part outside isn't shown or printed, but
+it is kept: move the object back onto the page and it is whole again. (Files changed with
+versions before 2026-12-30 could keep such a part cut off; the next change to that page
+brings it back.)
+
 ## Cut, copy and paste
 
 Edit ▸ Cut (Ctrl+X), Copy (Ctrl+C) and Paste (Ctrl+V), also in the right-click menu.
