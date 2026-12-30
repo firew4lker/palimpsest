@@ -4,6 +4,13 @@ import time
 # Run Qt without a display (CI, headless tests). Must be set before Qt is imported.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+# Qt before PyMuPDF (which the fixtures import): on Windows, importing PyMuPDF or
+# onnxruntime first makes the Qt import crash (access violation), most likely because
+# they load an older C++ runtime (msvcp140.dll) that Qt then uses. See app.py.
+from PySide6 import QtCore, QtGui, QtWidgets  # noqa: E402
+
+QT_LOADED_FIRST = (QtCore, QtGui, QtWidgets)
+
 import pytest
 
 from fixtures.make_fixtures import build_all

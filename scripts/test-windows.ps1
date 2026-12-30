@@ -14,7 +14,13 @@
       2. The code, as a zip of the GitHub repository (no git needed).
       3. qpdf, which the tests use to check saved files, from its GitHub releases.
       4. A virtual environment with Palimpsest and its dependencies (pip).
-      5. palimpsest --version, --self-test, and the test suite (pytest).
+      5. palimpsest --version and --self-test.
+      6. Import-order checks: whether loading Qt after PyMuPDF, pikepdf, NumPy or
+         onnxruntime crashes Python, and which C++ runtime DLLs are loaded. Each runs
+         in its own process, so a crash ends only that check.
+      7. The Palimpsest window is started and must still be open after 15 seconds; it
+         is then closed. (It appears on screen briefly.)
+      8. The test suite (pytest).
 
     The results go into results-<date-time>\ and results-<date-time>.zip, ready to send.
 
@@ -64,7 +70,7 @@ New-Item -ItemType Directory -Force -Path $Folder, $Downloads, $Results | Out-Nu
 
 # Python prints Greek and other non-ASCII text as UTF-8. PowerShell decodes what native
 # programs print with [Console]::OutputEncoding, by default the console's old code page
-# (e.g. 437 or 737), which garbles it ("ΑΒΓ" became "╬Σ╬Τ╬Υ"): make it UTF-8 too.
+# (e.g. 437 or 737), which garbles Greek in the logs: make it UTF-8 too.
 $env:PYTHONUTF8 = '1'
 $env:PYTHONIOENCODING = 'utf-8'
 $Utf8 = New-Object System.Text.UTF8Encoding $false
@@ -220,6 +226,87 @@ $versionExit = Invoke-Logged 'version.txt' $venvPython @('-m', 'palimpsest', '--
 Step 'palimpsest --self-test'
 $selfTestExit = Invoke-Logged 'self-test.txt' $venvPython @('-m', 'palimpsest', '--self-test')
 
+# ------------------------------------------------------------------ 6. Import order
+# The test suite crashed (access violation) at its first Qt import, after PyMuPDF and
+# pikepdf were loaded; the app imports Qt first. Find out whether the order matters,
+# and which library brings the C++ runtime that Qt then uses.
+Step 'Import-order checks (each in its own process)'
+$diagDir = Join-Path $Folder 'diagnostics'
+New-Item -ItemType Directory -Force -Path $diagDir | Out-Null
+
+# Prints the C++ runtime DLLs this process has loaded, with their versions.
+$runtimes = @'
+import ctypes, ctypes.wintypes as w, os, psutil
+size = ctypes.c_uint()
+for m in psutil.Process().memory_maps():
+    name = os.path.basename(m.path).lower()
+    if name.startswith(("msvcp140", "vcruntime140", "concrt140")):
+        n = ctypes.windll.version.GetFileVersionInfoSizeW(m.path, None)
+        buf = ctypes.create_string_buffer(n)
+        ctypes.windll.version.GetFileVersionInfoW(m.path, 0, n, buf)
+        p = ctypes.c_void_p()
+        ctypes.windll.version.VerQueryValueW(buf, "\\", ctypes.byref(p), ctypes.byref(size))
+        ms, ls = ctypes.cast(p, ctypes.POINTER(w.DWORD * 4)).contents[2:4]
+        print(f"    loaded {m.path}  {ms >> 16}.{ms & 0xFFFF}.{ls >> 16}.{ls & 0xFFFF}")
+'@
+
+$checks = [ordered]@{
+    'Qt alone'                 = 'from PySide6 import QtCore, QtWidgets'
+    'Qt, then PyMuPDF'         = 'from PySide6 import QtCore, QtWidgets; import pymupdf'
+    'PyMuPDF, then Qt'         = 'import pymupdf; from PySide6 import QtCore, QtWidgets'
+    'pikepdf, then Qt'         = 'import pikepdf; from PySide6 import QtCore, QtWidgets'
+    'NumPy, then Qt'           = 'import numpy; from PySide6 import QtCore, QtWidgets'
+    'onnxruntime, then Qt'     = 'import onnxruntime; from PySide6 import QtCore, QtWidgets'
+    'PyMuPDF + pikepdf, then a Qt window' = @'
+import os; os.environ["QT_QPA_PLATFORM"] = "offscreen"
+import pymupdf, pikepdf
+from PySide6.QtWidgets import QApplication, QLabel
+app = QApplication([]); label = QLabel("x"); label.show(); app.processEvents()
+'@
+}
+$importLines = @()
+$diagLog = @()
+$index = 0
+foreach ($name in $checks.Keys) {
+    $index++
+    $file = Join-Path $diagDir "check$index.py"
+    ($checks[$name] + "`nprint('import ok')`n" + $runtimes) | Set-Content -Path $file -Encoding UTF8
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $output = & $venvPython $file 2>&1 | ForEach-Object { "$_" }
+    $exit = $LASTEXITCODE
+    $ErrorActionPreference = $saved
+    $verdict = switch ($exit) {
+        0 { 'ok' }
+        -1073741819 { 'CRASHED (access violation)' }
+        default { "FAILED (exit $exit)" }
+    }
+    $line = '  {0,-38} {1}' -f $name, $verdict
+    Write-Host $line
+    $importLines += $line
+    $diagLog += "== ${name}: $verdict", ($checks[$name] -split "`n" | ForEach-Object { "   > $_" })
+    $diagLog += ($output | Where-Object { $_ -notmatch 'RemoteException' })
+    $diagLog += ''
+}
+$diagLog | Set-Content -Path (Join-Path $Results 'import-order.txt') -Encoding UTF8
+
+# ------------------------------------------------------------------ 7. The window
+Step 'The Palimpsest window (must still be open after 15 seconds)'
+$windowOut = Join-Path $Results 'window-stdout.txt'
+$windowErr = Join-Path $Results 'window-stderr.txt'
+$app = Start-Process -FilePath $venvPython -ArgumentList @('-m', 'palimpsest') -PassThru `
+    -RedirectStandardOutput $windowOut -RedirectStandardError $windowErr
+Start-Sleep -Seconds 15
+if ($app.HasExited) {
+    $windowExit = $app.ExitCode
+    $windowLine = if ($windowExit -eq -1073741819) { 'CRASHED (access violation)' } else { "CLOSED by itself (exit $windowExit)" }
+} else {
+    $windowLine = 'ok (still open after 15 s)'
+    Stop-Process -Id $app.Id -Force
+}
+Write-Host "    $windowLine"
+Get-Content $windowErr -ErrorAction SilentlyContinue | Select-Object -First 20 | ForEach-Object { Write-Host "    $_" }
+
 $pytestExit = $null
 if (-not $SkipTests) {
     Step 'Test suite (pytest; a few minutes)'
@@ -239,8 +326,10 @@ if (-not $SkipTests) {
 $summary = @(
     'Palimpsest on Windows: summary',
     "  --version:   exit $versionExit  $((Get-Content (Join-Path $Results 'version.txt') | Select-Object -First 1))",
-    "  --self-test: exit $selfTestExit  $((Get-Content (Join-Path $Results 'self-test.txt') | Select-Object -Last 1))"
-)
+    "  --self-test: exit $selfTestExit  $((Get-Content (Join-Path $Results 'self-test.txt') | Select-Object -Last 1))",
+    "  window:      $windowLine",
+    '  import order (details in import-order.txt):'
+) + $importLines
 if ($null -ne $pytestExit) {
     $last = Get-Content (Join-Path $Results 'pytest.txt') | Where-Object { $_ -match '(passed|failed|error)' } |
         Select-Object -Last 1

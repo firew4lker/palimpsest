@@ -7,6 +7,10 @@ import sys
 from importlib import resources
 from typing import MutableMapping
 
+# Qt must be imported before PyMuPDF (palimpsest.ui and palimpsest.core load it): on
+# Windows, importing PyMuPDF or onnxruntime first makes the Qt import crash with an
+# access violation, most likely because they load an older C++ runtime (msvcp140.dll)
+# that Qt then uses. Qt first is fine (checked on Windows 10 with scripts/test-windows.ps1).
 from PySide6.QtCore import QSettings, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication

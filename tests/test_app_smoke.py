@@ -58,3 +58,14 @@ def test_self_test_fails_when_only_the_standard_fonts_are_known(monkeypatch, tmp
     lines = []
     assert selftest.run(tmp_path, out=lines.append) == 1
     assert any(line.startswith("FAIL  installed fonts") for line in lines)
+
+
+def test_the_app_and_the_tests_load_qt_before_pymupdf():
+    """On Windows, PyMuPDF loaded before Qt makes the Qt import crash (see app.py)."""
+    code = ("import sys, palimpsest.app; names = list(sys.modules); "
+            "print(names.index('PySide6.QtCore') < names.index('pymupdf'))")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
+    assert out.stdout.strip() == "True", out.stderr
+    names = list(sys.modules)          # this test process, set up by conftest.py
+    assert names.index("PySide6.QtCore") < names.index("pymupdf")
