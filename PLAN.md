@@ -49,15 +49,10 @@ in-place text editing (the core feature) is much better supported by PyMuPDF, an
 isn't the performance bottleneck (rendering and parsing run in MuPDF's C code). Rust's
 main advantage, a small single-binary distribution, doesn't outweigh that here.
 
-### Environment status (checked 2026-12-29)
-- Python 3.14.10 ✔
-- PySide6 6.12.1 ✔ (already installed)
-- PyMuPDF ✘ not installed
-- pikepdf: to be installed
-
-Setup: a virtualenv (`python -m venv .venv --system-site-packages` to reuse the system
-PySide6), then `pip install pymupdf pikepdf pytest`. Confirm PyMuPDF wheels exist for
-Python 3.14; otherwise use Arch's `python-pymupdf` package.
+### Environment status (checked 2026-12-30)
+- Python 3.14.10, PySide6 6.12.1 (system), PyMuPDF 2.3, pikepdf 10.18.4,
+  fontTools 4.69.1, in `.venv` (`python -m venv .venv --system-site-packages`, then
+  `pip install -e .` plus pytest and pyflakes). PyMuPDF has wheels for Python 3.14.
 
 ## 3. Architecture
 
@@ -130,7 +125,9 @@ PDF Editor/                     # the repository folder
 │   │   ├── content_filter.py  # precise glyph/image/path removal via MuPDF's filter
 │   │   ├── text_edit.py       # in-place line editing: layout, rewrite, verify
 │   │   ├── paragraph.py       # paragraph detection, re-wrapping, rewrite
-│   │   ├── fonts.py           # font encoders, glyph coverage, fallback fonts
+│   │   ├── fonts.py           # font encoders, glyph coverage, fallback fonts,
+│   │   │                      # installed faces (bold/italic variants)
+│   │   ├── formatting.py      # per-character formats, deriving styled variants
 │   │   ├── watermarks.py      # watermark detectors, removal, previews
 │   │   ├── placement.py       # move / cut / copy / paste objects, move previews
 │   │   ├── content_stream.py  # pikepdf operator editing: marked content, Do,
@@ -141,6 +138,7 @@ PDF Editor/                     # the repository folder
 │       ├── page_view.py       # QGraphicsView canvas, zoom, selection overlays
 │       ├── thumbnails.py      # sidebar with drag & drop reordering
 │       ├── text_overlay.py    # inline line / paragraph editors over the PDF text
+│       ├── format_bar.py      # font, size, B/I/U/S, colour bar over the editors
 │       ├── preferences.py     # Preferences (QSettings) and its dialog
 │       ├── shortcuts.py       # shortcut overrides, conflicts, shortcuts dialog
 │       ├── errors.py          # log file, error dialog, crash detection
@@ -225,8 +223,8 @@ key, and drag-and-drop reordering.
 
 ### 4.5 In-place text editing (`text_edit.py`, `fonts.py`)
 **Flow (UI):** double-click a text line (or select it and press F2). An inline editor
-(`text_overlay.py`, a QLineEdit in a QGraphicsProxyWidget on the page) appears over the
-line, rotated to its direction, in the closest Qt font at the same size, colour, spacing
+(`text_overlay.py`, a single-line rich-text QTextEdit in a QGraphicsProxyWidget on the
+page, with a format bar above it, §4.5 "Formatting") appears over the line, rotated to its direction, in the closest Qt font at the same size, colour, spacing
 and horizontal scale; its slightly see-through background shows the original faintly.
 A label above it says "Original font" or "⚠ Font substituted: …" and how much longer
 the line got. Enter or a click elsewhere applies; Esc cancels. Open edits are applied
@@ -275,14 +273,14 @@ characters (no ToUnicode and unknown glyph names), vertical text, and text whose
 characters MuPDF reports as unknown.
 
 **Known limitations:**
-- The editor shows the whole line in one style while typing (a bold word in the middle
-  appears plain until applied; the result keeps it bold).
+- The editor shows each character's style, but in an installed Qt font that looks like
+  the document's, so spacing in the editor is approximate.
 - Retyped characters are not kerned; producers that kern (groff, LibreOffice) shift
   the rest of the line by up to ~0.25 pt.
 - Substituted characters depend on installed fonts.
 
 **Paragraph editing (G7, `paragraph.py`):** Edit ▸ Edit Paragraph (Shift+F2, or
-Ctrl+double-click) opens a multi-line editor (`ParagraphOverlay`, a plain-text
+Ctrl+double-click) opens a multi-line editor (`ParagraphOverlay`, a rich-text
 QTextEdit) over the paragraph. It wraps at the paragraph's width, with the same
 alignment, first-line indent and fixed line height (QPlainTextEdit ignores those). Enter
 starts a new paragraph; Ctrl+Enter or a click elsewhere applies; Esc cancels. The label
@@ -320,16 +318,48 @@ paragraph".
 6. **Width:** a PDF doesn't record a paragraph's width, so it is the longest line. The
    width of each paragraph we wrap is stored on the page (`/PDFEditorParagraphs`, a JSON
    string: anchor point, direction, width), so a later edit keeps it even when the
-   longest line got shorter. This isn't done for centred text.
+   longest line got shorter. Since Phase 8 the entry also lists where each written line
+   starts, so the lines stay one paragraph even when a larger word changed their
+   spacing; for centred text only the line starts matter.
 
 **Known limitations (paragraphs):**
 - A paragraph that grows adds lines below and may overlap what follows; nothing is
   pushed down.
-- The editor shows the paragraph in its first style while typing.
 - Shrink/Condense to Fit apply to single lines only.
 - Detection relies on regular geometry: lists, drop caps, text in columns with no gap,
   or a paragraph whose last line happens to be full may group wrongly. The editor then
   shows other lines too, and Esc leaves everything as it was.
+
+**Formatting (G10, `formatting.py`, `format_bar.py`):** both editors keep a `Format`
+per character (family, bold, italic, size, colour, underline, strike), read from the
+text's styles when they open. The format bar and the Format menu (Ctrl+B / Ctrl+I /
+Ctrl+U) change the selection, or what is typed next. The editors trigger the menu's
+actions themselves: they sit in graphics proxies, which window shortcuts don't reach.
+Pressing a bar button doesn't count as clicking away. On apply, the formats go to
+`replace_text` / `replace_paragraph` (`formats=`), and changed characters only are
+rewritten; an unchanged text with new formats is the undo step "Format text" /
+"Format paragraph".
+1. **Styles:** `Deriver.derive(style, format)` makes a variant Style of the line (cached
+   per line). The face comes from a font on the page with that family and face, then the
+   installed face (`fonts.variant_font`, fc-list, exact face) or the base14 face for the
+   Helvetica/Times/Courier families, else the nearest face with the rest simulated:
+   bold as fill+stroke (`2 Tr`, `w` = 0.03 × size, stroke in the fill colour), italic as
+   a slanted text matrix (0.2126). A family that isn't installed falls back to the
+   closest installed one. The editor label names the face ("… (installed)", "… (standard
+   font)", "bold simulated").
+2. **Reading styles back:** render modes from MuPDF's texttrace (`rawdict` doesn't report
+   stroking without extra flags), slant from glyph boxes widened by the slant times the
+   box height (per glyph: MuPDF merges slanted and upright text of one font into one
+   span). So the fakes other programs write (stroked bold, slanted italic, invisible OCR
+   text) are recognised and kept on edit.
+3. **Underline and strikethrough** are filled bars (offset and thickness relative to the
+   size). `objects.find_decorations` finds bars of any producer geometrically: a thin
+   axis-aligned rectangle or line under or through a text line, not much longer than
+   the text it covers (so table rules aren't taken). Found bars are attached to their
+   TEXT object (`PageObject.decorations`) and move, copy and delete with it; they aren't
+   listed as drawings. A rewrite removes them and draws them again from the styles.
+4. **Size:** a line keeps its baseline; in a paragraph a larger size moves its line and
+   the following ones down by what the taller letters need beyond the line gap.
 
 ### 4.6 Watermark detection and removal (`watermarks.py`)
 Tools ▸ Remove Watermarks (Ctrl+Shift+W) scans the document (progress bar, cancellable) and
@@ -603,7 +633,10 @@ line and paragraph editors.
 - Fixed on the way: embedded fallback fonts' truncated `/W` widths (e.g. 0.5559999 became
   555, not 556), which left a 0.01 pt drift after a format and revert.
 
-- ✅ 422 tests pass (`test_formatting.py`, `test_formatting_ui.py`, a `text_styles`
+- Found after the first build: the bar's buttons did nothing with the mouse. Pressing
+  one moved focus to the bar's proxy, and the line editor applied the edit at once, so
+  the click never arrived. Fixed; tests now click in an active window, where focus moves.
+- ✅ 425 tests pass (`test_formatting.py`, `test_formatting_ui.py`, a `text_styles`
   fixture with underline and strike bars, fill+stroke and invisible text, a slanted
   matrix, a table rule under a cell and an embedded font no system has). Bold, italic,
   colour, size, underline, strike, font change and all of them together read back
@@ -612,7 +645,8 @@ line and paragraph editors.
   installed DejaVu Sans Bold and the standard Times-Bold are each chosen where expected.
   Underlines move, copy and delete with their text; faked styles survive edits; the
   paragraph editor formats, re-wraps and pushes lines down. Saved files pass
-  `qpdf --check`; the AppImage self-test includes a format step.
+  `qpdf --check`; the AppImage self-test includes a format step. Checked by hand in the
+  app: the bar buttons and Ctrl+B / Ctrl+I work. Committed as 5ca8652.
 
 Limits: text in images (scans) can't be formatted; a document's subset font may lack
 characters, so a formatted word may use an installed font instead; underlines drawn some
@@ -642,4 +676,6 @@ similar installed font, so spacing there is approximate.
 | Snapshot undo memory on huge files | High RAM use | 1 GB budget, oldest steps dropped first |
 | PyMuPDF API changes between versions | Breakage | Pin a minimum version; wrap PyMuPDF calls inside `core/` |
 | Python 3.14 wheel availability | Setup friction | Fall back to the Arch system package |
+| Underlines found by shape | A thin bar under text that isn't an underline moves with it | Only bars close under or through the text and not much longer than it; table rules are excluded; undo |
+| Simulated bold/italic | Looks cruder than a real face | Used only when neither the page nor the system has the face; the editor label says so |
 | AppImage built on a rolling distro | Won't start on older distros (glibc) | Build on the oldest target distro; `--self-test` to check |

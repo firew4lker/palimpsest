@@ -290,9 +290,11 @@ has.
 
 - Select some text and click a button, or use the **Format** menu: Bold (**Ctrl+B**),
   Italic (**Ctrl+I**), Underline (**Ctrl+U**), Strikethrough and Text Colour. With
-  nothing selected, the change applies to what you type next.
+  nothing selected, the change applies to what you type next. Clicking the bar doesn't
+  end the edit; the cursor stays in the text, so you can keep typing.
 - Pick a font from the list (the fonts of this page come first, then the installed ones)
-  or type a size. Text you type continues the format of the character before it.
+  or type a size and press Enter. Text you type continues the format of the character
+  before it.
 - Apply as usual (Enter, Ctrl+Enter in a paragraph, or a click elsewhere). The undo step
   is called **Format text** or **Format paragraph** when only the format changed.
 
@@ -385,7 +387,8 @@ Settings are stored in `~/.config/palimpsest/Palimpsest.conf`.
 
 Every shortcut can be changed in Edit ▸ **Keyboard Shortcuts** (also in the Help menu).
 Select a command and press the new keys. A shortcut that clashes with another one is shown
-in red and must be changed before you can save.
+in red and must be changed before you can save. Shortcuts you give the Format commands
+work inside the text editors too.
 
 | Command | Default |
 |---|---|
@@ -439,7 +442,7 @@ palimpsest --self-test    check that the installation works, without opening a w
 ```
 
 The self-test creates a small PDF, edits its text in the original font and in a fallback
-font, deletes an image and a page, saves, reopens it and checks the result. It prints one
+font, makes part of it bold and underlined, deletes an image and a page, saves, reopens it and checks the result. It prints one
 line per step and ends with `self-test passed` (exit code 0) or the step that failed.
 
 ## Troubleshooting
@@ -455,6 +458,9 @@ line per step and ends with `self-test passed` (exit code 0) or the step that fa
   only contains the characters it originally used. The new characters come from an
   installed font of the same family when there is one, so installing that font family
   gives the best match.
+- **"bold simulated" or "italic simulated"** in the editor label: neither the page nor
+  your system has that face of the font, so it is drawn as an outline or slanted.
+  Installing the font family's bold or italic face gives the real one next time.
 - **The app icon looks outdated** after an update: desktops cache icons; logging out and
   in again refreshes them.
 - **Settings from before the rename:** earlier versions were called "PDF Editor". On its
