@@ -23,9 +23,11 @@ what is on the page, in the document's own fonts, and leaves the rest untouched.
 | G8 | Undo/redo for every operation; Save / Save As | Must |
 | G9 | Move selected objects (mouse, arrow keys); cut / copy / paste them | Should |
 | G10 | Format selected text: bold, italic, font, size, colour, underline | Could |
+| G11 | Images: import, resize, stacking order (front/back), transparency | Could |
 
 ### Non-goals
-Form creation/filling, form JavaScript, digital signatures, OCR, annotation authoring,
+Form creation/filling, form JavaScript, digital signatures, OCR, annotation authoring
+(an inserted image is page content, not a stamp annotation),
 and printing beyond what Qt provides out of the box. The architecture should not *prevent*
 adding them later, but no work goes into them now.
 
@@ -652,6 +654,74 @@ Limits: text in images (scans) can't be formatted; a document's subset font may 
 characters, so a formatted word may use an installed font instead; underlines drawn some
 other way than a bar (a dashed stroke) aren't recognised; the editors show the text in a
 similar installed font, so spacing there is approximate.
+
+### Phase 9 — Images: import, resize, stacking order, transparency (G11)
+Insert an image from a file, then move it, resize it, put it above or below other
+objects and give it a transparency from 0 to 100%. Resize, order and transparency also
+work on images already in the document. Groundwork that exists:
+- `placement.paste_image` already places PNG/JPEG data with `page.insert_image`.
+- Moves isolate objects into a placed Form XObject (`/PDFEditorPlaced`) whose `/Matrix`
+  is all that changes when they move again (§4.7).
+- `content_stream.drawing_insertion_point` puts content at a chosen place in the drawing
+  order.
+- `text_edit._alpha_state` writes `/ca` ExtGStates.
+
+Steps, in order (each usable on its own):
+1. **Insert Image** (Edit ▸ Insert Image…, also in the right-click menu, with the clicked
+   point as the centre): a file dialog for PNG, JPEG, TIFF, BMP, GIF and WebP. It goes
+   through `paste_image`'s placement:
+   - at 96 dpi, fitted to 90% of the page;
+   - JPEG data is embedded as is (no re-encoding) and PNG alpha becomes an `/SMask`;
+   - the same file inserted twice reuses one image XObject.
+
+   The image is selected afterwards, so it can be moved right away (moving already
+   works). Dropping an image file on the page does the same.
+2. **Resize:** eight handles on a single selected image (corners keep the aspect ratio,
+   Shift frees it; edges stretch one side; Alt resizes about the centre), with the size
+   in the status bar. Core: `placement.transform_objects(session, targets, matrix)`
+   generalises `move_objects` from a translation to any matrix about a fixed point. An
+   object already in a placed form only gets a new `/Matrix`, others are isolated first,
+   as in a move. The image data is never resampled. A live preview while dragging, like
+   the move preview. Format ▸ Image Size… lets you type the width and height in pt, mm or
+   inches, with a lock for the aspect ratio. Undo step: "Resize image".
+3. **Transparency:** Format ▸ Opacity… opens a slider and a spin box from 0 to 100%, with
+   a live preview, for the selected images. The placed form is drawn under an ExtGState
+   with `/ca` (and `/CA`) set to the opacity. This combines with the image's own SMask
+   and with transparency already inside it. The dialog opens with the current value: the
+   form's own value, or the one read from the image's graphics state. At 100% the
+   ExtGState is removed again. Undo step: "Change opacity".
+4. **Stacking order:** Bring to Front (Ctrl+Shift+]), Bring Forward (Ctrl+]), Send
+   Backward (Ctrl+[), Send to Back (Ctrl+Shift+[), in a new Arrange menu and the
+   right-click menu.
+   - The selection's placed form invocation is moved to another operator boundary in the
+     page content.
+   - Forward and backward step past the next object *that overlaps the selection*, so
+     every step changes what you see. Front and back go to the end or the start of the
+     page content.
+   - It works for text and shapes as well as images: the same isolation as a move,
+     without the offset.
+   - Undo step: "Bring forward" and so on. Shown greyed out when nothing overlaps in
+     that direction.
+
+Acceptance criteria:
+- An inserted PNG with alpha and a JPEG render as in the source file. The JPEG stream is
+  byte-identical in the PDF. The inserted image can be moved, copied, deleted and
+  undone.
+- A resize and its inverse render pixel-identically to the original (images under 2× are
+  checked for no resampling: the image xref and stream are unchanged). Resizing a moved
+  image doesn't nest forms.
+- Opacity 0%, 50% and 100% render as expected against a coloured background. 100%
+  after 50% gives back the original drawing, and an image that already has an SMask
+  keeps it.
+- Bring Forward over a text line and an overlapping shape puts the image between them,
+  then on top. Send to Back puts it under a full-page background. Text outside the
+  selection keeps its reading order (extracted text unchanged).
+- Saved files pass `qpdf --check`. Every step is one undo step.
+
+Limits: annotations (stamps, fields, comments) are always drawn above page content, so
+nothing goes above them; objects inside a form that isn't one of ours move only within
+it, unless the form is first taken apart; rotating images is out of scope for this phase
+(the matrix would allow it later).
 
 ## 6. Testing strategy
 - **Unit tests** on `core/` against generated fixtures, with no GUI.
