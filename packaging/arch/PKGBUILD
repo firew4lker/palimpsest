@@ -1,0 +1,51 @@
+# Maintainer: firew4lker <firew4lker at users dot noreply dot github dot com>
+#
+# Palimpsest from the latest source on GitHub. Build and install it with:
+#   makepkg -si
+
+pkgname=palimpsest-git
+_pkgname=palimpsest
+pkgver=0.1.1.r0.ga3fe833
+pkgrel=1
+pkgdesc="A focused PDF editor: edit text in place in the document's own fonts, insert images, draw shapes, remove watermarks"
+arch=('any')
+url="https://github.com/firew4lker/palimpsest"
+license=('AGPL-3.0-or-later')
+depends=('python' 'pyside6' 'python-pymupdf' 'python-pikepdf' 'python-fonttools')
+makedepends=('git' 'python-build' 'python-installer' 'python-setuptools' 'python-wheel')
+checkdepends=('python-pytest' 'qpdf' 'ttf-dejavu' 'ttf-liberation' 'noto-fonts')
+provides=("$_pkgname")
+conflicts=("$_pkgname")
+source=("$_pkgname::git+$url.git")
+sha256sums=('SKIP')
+
+pkgver() {
+    cd "$_pkgname"
+    git describe --long --tags --abbrev=7 | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
+}
+
+build() {
+    cd "$_pkgname"
+    python -m build --wheel --no-isolation
+}
+
+check() {
+    cd "$_pkgname"
+    # Two render-comparison tests are skipped: Arch's system MuPDF (libmupdf
+    # 1.28.7-2 with freetype2 2.15.0) draws rotated text as black shapes, even in
+    # files Palimpsest hasn't touched, so the before/after renders differ. The
+    # PyPI build of PyMuPDF (used by the AppImage) draws them correctly.
+    PYTHONPATH="$PWD/src" QT_QPA_PLATFORM=offscreen python -m pytest -q \
+        --deselect "tests/test_placement.py::test_move_and_back_renders_identically[text_layout]" \
+        --deselect "tests/test_placement.py::test_move_and_back_renders_identically[wm_ocg]"
+}
+
+package() {
+    cd "$_pkgname"
+    python -m installer --destdir="$pkgdir" dist/*.whl
+    install -Dm644 packaging/palimpsest.desktop -t "$pkgdir/usr/share/applications/"
+    install -Dm644 packaging/palimpsest.metainfo.xml "$pkgdir/usr/share/metainfo/palimpsest.metainfo.xml"
+    install -Dm644 src/palimpsest/resources/palimpsest.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps/"
+    install -Dm644 docs/user-guide.md -t "$pkgdir/usr/share/doc/$_pkgname/"
+    install -Dm644 README.md -t "$pkgdir/usr/share/doc/$_pkgname/"
+}
