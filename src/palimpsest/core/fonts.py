@@ -814,11 +814,15 @@ def variant_font(family: str, bold: bool, italic: bool) -> Fallback | None:
     return None
 
 
+# The standard PDF font families, which need no installed font.
+STANDARD_FAMILIES = frozenset({"Helvetica", "Times", "Courier"})
+
+
 @functools.cache
 def installed_families() -> tuple[str, ...]:
     """Font families installed on the system (fontconfig), sorted; the standard PDF
     families are always included."""
-    names = {"Helvetica", "Times", "Courier"}
+    names = set(STANDARD_FAMILIES)
     try:
         out = subprocess.run(["fc-list", "--format", "%{family[0]}\n", ":scalable=true"],
                              capture_output=True, text=True, timeout=20).stdout

@@ -141,8 +141,9 @@ def run(folder: Path | None = None, out: Callable[[str], None] = print) -> int:
             path = os.environ.get("LD_LIBRARY_PATH", "").split(os.pathsep)
             assert os.path.normpath(bundle) not in map(os.path.normpath, filter(None, path)), \
                 "the bundle's libraries are on LD_LIBRARY_PATH for child processes"
-        families = fonts.installed_families()
-        assert families, "fc-list found no installed fonts"
+        # The standard PDF families are always listed; count only what fc-list found.
+        families = set(fonts.installed_families()) - fonts.STANDARD_FAMILIES
+        assert families, "fc-list found no installed fonts (is fontconfig installed?)"
         return f"{len(families)} font families"
 
     for name, step in [("open", open_doc), ("installed fonts", system_fonts),

@@ -48,3 +48,13 @@ def test_self_test_reports_a_bundle_on_the_library_path(monkeypatch, tmp_path):
     lines = []
     assert selftest.run(tmp_path, out=lines.append) == 1
     assert any(line.startswith("FAIL  installed fonts") for line in lines)
+
+
+def test_self_test_fails_when_only_the_standard_fonts_are_known(monkeypatch, tmp_path):
+    """Without fontconfig (e.g. on Windows) only the standard PDF families are listed."""
+    from palimpsest.core import fonts, selftest
+    monkeypatch.setattr(fonts, "installed_families",
+                        lambda: tuple(sorted(fonts.STANDARD_FAMILIES)))
+    lines = []
+    assert selftest.run(tmp_path, out=lines.append) == 1
+    assert any(line.startswith("FAIL  installed fonts") for line in lines)
