@@ -80,10 +80,37 @@ The AppImage needs a glibc at least as new as the system it was built on; the pu
 builds are made on Ubuntu 22.04. If it doesn't start on an older distribution, build it
 there yourself (see below), or run from source.
 
+### Arch Linux
+
+The repository has two PKGBUILDs. Install one of them; they replace each other.
+
+```bash
+git clone https://github.com/firew4lker/palimpsest.git
+```
+
+- **`palimpsest-bin`** installs the AppImage of the latest release, unpacked into
+  `/opt/palimpsest`, so it needs no FUSE. It carries its own PDF libraries.
+
+  ```bash
+  cd palimpsest/packaging/arch-bin && makepkg -si
+  ```
+
+- **`palimpsest-git`** builds the latest source with Arch's own Python packages and runs
+  the tests. Run it again to update.
+
+  ```bash
+  cd palimpsest/packaging/arch && makepkg -si
+  ```
+
+  With Arch's FreeType 2.15.0 it draws some rotated text wrongly on screen; see
+  [Troubleshooting](#troubleshooting).
+
+Either way, `palimpsest` is then in your application menu and on the command line.
+
 ### From source
 
 ```bash
-git clone <repository> palimpsest
+git clone https://github.com/firew4lker/palimpsest.git
 cd palimpsest
 python -m venv .venv --system-site-packages
 .venv/bin/pip install -e ".[dev]"
@@ -100,7 +127,7 @@ python -m venv .venv --system-site-packages
 ./packaging/build_appimage.sh
 ```
 
-The result is `dist/Palimpsest-<version>-x86_64.AppImage` (about 125 MB). The first build
+The result is `dist/Palimpsest-<version>-x86_64.AppImage` (about 130–140 MB). The first build
 downloads `appimagetool` and the AppImage runtime from the AppImage project's GitHub
 releases into `build/tools/`. Check a build with:
 
@@ -381,7 +408,8 @@ than you expected, press Esc; nothing changes.
 While a line or paragraph editor is open, a small format bar sits above it: the font, the
 size, **B** (bold), *I* (italic), U (underline), S (strikethrough) and the text colour. It
 shows the format of the text at the cursor, including the styles the document already
-has.
+has. It always stays level, also when the line is slanted or the page is shown rotated,
+and sits above the editor as you see it, so it never covers the text.
 
 - Select some text and click a button, or use the **Format** menu: Bold (**Ctrl+B**),
   Italic (**Ctrl+I**), Underline (**Ctrl+U**), Strikethrough and Text Colour. With
@@ -546,7 +574,8 @@ palimpsest --version      print the version
 palimpsest --self-test    check that the installation works, without opening a window
 ```
 
-The self-test creates a small PDF, edits its text in the original font and in a fallback
+The self-test creates a small PDF, checks that installed fonts can be found, edits its
+text in the original font and in a fallback
 font, makes part of it bold and underlined, inserts an image and resizes, fades and
 reorders it, draws an arrow and a rounded rectangle and restyles and resizes it, deletes
 an image and a page, saves, reopens it and checks the result. It prints one
@@ -568,6 +597,15 @@ line per step and ends with `self-test passed` (exit code 0) or the step that fa
 - **"bold simulated" or "italic simulated"** in the editor label: neither the page nor
   your system has that face of the font, so it is drawn as an outline or slanted.
   Installing the font family's bold or italic face gives the real one next time.
+- **Rotated text shows as large black shapes** (only text at about 45°, 135°, 225° or
+  315°, such as diagonal watermarks): FreeType 2.15.0 has a bug, fixed upstream but not
+  released yet, that makes MuPDF draw such text this way. It affects Palimpsest only
+  where it uses the system's PDF libraries, such as the `palimpsest-git` package on Arch.
+  Only the screen is affected; saved files are fine. The AppImage and `palimpsest-bin`
+  have their own FreeType and draw the text correctly.
+- **No installed fonts found / "No installed font can draw…"** in the AppImage: check
+  that fontconfig's tools are installed (`fc-list` should list fonts). AppImage 0.1.1
+  had a bug that caused this on newer distributions; update to the latest release.
 - **The app icon looks outdated** after an update: desktops cache icons; logging out and
   in again refreshes them.
 - **Settings from before the rename:** earlier versions were called "PDF Editor". On its

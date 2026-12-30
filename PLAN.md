@@ -9,6 +9,9 @@ what is on the page, in the document's own fonts, and leaves the rest untouched.
 2026-12-29 it was called "PDF Editor". The private keys it writes into PDFs keep the old
 `PDFEditor…` prefix, so files edited before the rename keep working.
 
+**Repository:** https://github.com/firew4lker/palimpsest (public since 2026-12-30). CI
+builds the AppImage, and tags `v*` publish it as a GitHub release (§4.8).
+
 ## 1. Goals
 
 | # | Feature | Priority |
@@ -56,6 +59,9 @@ main advantage, a small single-binary distribution, doesn't outweigh that here.
 - Python 3.14.10, PySide6 6.12.1 (system), PyMuPDF 2.3, pikepdf 10.18.4,
   fontTools 4.69.1, in `.venv` (`python -m venv .venv --system-site-packages`, then
   `pip install -e .` plus pytest and pyflakes). PyMuPDF has wheels for Python 3.14.
+- The venv's PyMuPDF is the PyPI wheel (its own MuPDF and FreeType). Arch's
+  `python-pymupdf` 2.3, installed system-wide for `palimpsest-git`, links the system's
+  `libmupdf` 1.28.7 and FreeType 2.15.0 instead (see the FreeType note in §4.8).
 
 ## 3. Architecture
 
@@ -114,9 +120,13 @@ other than in an operation", and later phases depend on text extraction.
 ```
 PDF Editor/                     # the repository folder
 ├── PLAN.md
-├── README.md                  # the name, features, setup, build
+├── README.md                  # the name, screenshots, features, downloads, setup
+├── LICENSE                    # AGPL-3.0 text
 ├── pyproject.toml
+├── .github/workflows/build.yml  # CI: tests, AppImage, releases (§4.8)
 ├── docs/user-guide.md         # usage, dependencies, shortcuts, troubleshooting
+├── docs/screenshots/          # README screenshots and make_screenshots.py, which
+│                              # makes them from a generated demo document
 ├── src/palimpsest/
 │   ├── __main__.py            # `python -m palimpsest file.pdf`
 │   ├── app.py                 # QApplication setup, --version, --self-test
@@ -154,7 +164,9 @@ PDF Editor/                     # the repository folder
 │       └── dialogs/           # watermarks.py (review dialog), image.py (Size,
 │                              # Opacity)
 ├── packaging/                 # .desktop, AppStream metadata, PyInstaller spec,
-│                              # build_appimage.sh
+│   │                          # build_appimage.sh
+│   ├── arch/                  # PKGBUILD for palimpsest-git (from source)
+│   └── arch-bin/              # PKGBUILD for palimpsest-bin (from the release AppImage)
 └── tests/
     ├── fixtures/make_fixtures.py   # generates test PDFs programmatically
     └── test_*.py
@@ -344,7 +356,10 @@ per character (family, bold, italic, size, colour, underline, strike), read from
 text's styles when they open. The format bar and the Format menu (Ctrl+B / Ctrl+I /
 Ctrl+U) change the selection, or what is typed next. The editors trigger the menu's
 actions themselves: they sit in graphics proxies, which window shortcuts don't reach.
-Pressing a bar button doesn't count as clicking away. On apply, the formats go to
+Pressing a bar button doesn't count as clicking away. The bar ignores transformations
+(level and unscaled on screen) while the editor turns with its line, so it is placed above
+the top-left of the editor and its note *as shown on screen*; anchoring it in the editor's
+own rotated frame put it across slanted lines and lines on rotated pages. On apply, the formats go to
 `replace_text` / `replace_paragraph` (`formats=`), and changed characters only are
 rewritten; an unchanged text with new formats is the undo step "Format text" /
 "Format paragraph".
@@ -571,20 +586,66 @@ the guide. This plan describes the design.
 - `build_appimage.sh`: PyInstaller (one folder) from `palimpsest.spec`, an AppDir with
   `AppRun`, desktop entry, icon and AppStream metadata, packed by `appimagetool` with the
   type-2 runtime (both downloaded once into `build/tools/`). Output:
-  `dist/Palimpsest-<version>-x86_64.AppImage`, about 125 MB.
+  `dist/Palimpsest-<version>-x86_64.AppImage`, about 130–140 MB. The AppImage's own
+  icon (`.DirIcon`) must be a PNG: the build renders a 256 px one from the SVG with Qt.
 - The spec leaves out unused Qt modules, Qt plugins other than X11/Wayland, SVG/JPEG/GIF/
   ICO, input methods (compose, IBus), and the host's KDE/GTK theme plugins; then drops every
   bundled library that no remaining binary needs (DT_NEEDED closure via `readelf`). Python
   packages visible only through the venv's system site-packages (scipy, pandas, sphinx…)
   are excluded.
-- `palimpsest --self-test` checks a build end to end without Qt: open, edit text in the
-  original and a fallback font, delete an image and a page, save, reopen.
+- **Libraries from the host:** `libfontconfig.so.1` and `libfreetype.so.6` are not
+  bundled (as the AppImage project's exclude list recommends). A bundled fontconfig older
+  than the host's misreads the host's config files ("Fontconfig error" lines, other
+  interface fonts than the desktop's), and the host's fontconfig needs a FreeType at least
+  as new as itself, so both come from the host. Only Qt uses them, for the interface;
+  MuPDF has its own FreeType built in, so pages render the same everywhere.
+- **Child processes:** PyInstaller's bootloader puts the bundle first on
+  `LD_LIBRARY_PATH`. The loader reads it only at start-up, but programs the app starts
+  inherit it: the host's `fc-match`/`fc-list` then loaded the bundle's older libraries
+  and failed, so no installed fonts were found (v0.1.1). At start-up the frozen app
+  restores the original value (`app.restore_system_library_path`, from
+  `LD_LIBRARY_PATH_ORIG`, or without the bundle's entry).
+- `palimpsest --self-test` checks a build end to end without Qt: open, find installed
+  fonts (and that the bundle isn't on the library path), edit text in the original and a
+  fallback font, format it, image and shape tools, delete an image and a page, save,
+  reopen.
+
+**CI and releases** (`.github/workflows/build.yml`, GitHub Actions on Ubuntu 22.04, so the
+AppImage runs on that and newer distributions):
+- On every push and pull request: pyflakes and the test suite (with qpdf and the DejaVu,
+  Liberation and Noto fonts), and the AppImage built, self-tested and uploaded as an
+  artifact. Actions are on their Node.js 24 versions.
+- On a tag `v*`: the same, then a GitHub release with the AppImage and generated notes.
+- **Making a release:** set the version in `pyproject.toml`, `palimpsest/__init__.py`,
+  the AppStream `<releases>` list and the AppImage file names in the README and user
+  guide; commit, tag `vX.Y.Z` and push both. When the release is out, set `pkgver` and
+  `sha256sums` in `packaging/arch-bin/PKGBUILD` (the checksum is on the release page, or
+  `gh api repos/firew4lker/palimpsest/releases/tags/vX.Y.Z`), regenerate `.SRCINFO`
+  (`makepkg --printsrcinfo > .SRCINFO`), check with `makepkg` and commit. Only the
+  latest release is kept.
+
+**Arch Linux packages** (`packaging/arch*/`; not in the AUR yet). They provide
+`palimpsest` and conflict with each other:
+- `palimpsest-git` builds a wheel from the latest source with Arch's own Python packages
+  (`pyside6`, `python-pymupdf`, `python-pikepdf`, `python-fonttools`) and runs the tests
+  in `check()` with `PYTHONPATH=src`. Two render-comparison tests are deselected there:
+  see the FreeType note below.
+- `palimpsest-bin` installs the release AppImage, checked by SHA-256 and unpacked into
+  `/opt/palimpsest` (no FUSE), with `/usr/bin/palimpsest`, the desktop entry, icons and
+  metainfo. It depends on `fontconfig` and `freetype2`.
 
 **Known limitations:**
 - The AppImage bundles the build machine's libraries, so it needs a glibc at least as new
   as the build system's; build on an older distribution for wider compatibility.
 - Font fallback uses the host's `fc-match` and fonts (not bundled); without fontconfig,
   only the original fonts and the standard PDF fonts are used.
+- **FreeType 2.15.0** (on Arch since December 2026) has a regression, fixed upstream in commit
+  05f343a but not yet released: transforms that combine the PDF's y flip with a rotation
+  within about 1–2° of 45°, 135°, 225° or 315° are rejected, and MuPDF linked against it
+  draws such text as large black shapes. It affects builds that use the system's MuPDF
+  and FreeType (`palimpsest-git`, Arch's `python-pymupdf`), on screen only; saved files
+  are fine. The AppImage and the PyPI build of PyMuPDF carry their own FreeType and are
+  not affected. Qt's interface text, rotated editors included, draws correctly with it.
 - Without the host's KDE/GTK theme plugins, the AppImage uses Qt's own style and file
   dialogs.
 
@@ -917,6 +978,23 @@ Phase 9).
   the width, line end handles with 15° steps, Esc cancelling, the Size dialog on shapes.
   Saved files pass `qpdf --check`; the self-test has a shapes step.
 
+### After Phase 10 — Publishing ✔ done
+- Public repository on GitHub with the AGPL-3.0 `LICENSE`, a README with the name's
+  story and screenshots (`docs/screenshots/make_screenshots.py`), and the CI workflow
+  above. Releases v0.1.0 to v0.1.4 (only v0.1.4 is kept):
+  - 0.1.1: PNG `.DirIcon`; workflow actions on Node.js 24.
+  - 0.1.2: the AppImage finds installed fonts on newer systems (library path restored for
+    child processes); self-test step "installed fonts".
+  - 0.1.3: fontconfig and FreeType come from the host (no more config warnings).
+  - 0.1.4: the format bar stays clear of slanted and rotated lines.
+- Arch Linux PKGBUILDs `palimpsest-git` and `palimpsest-bin`, and the FreeType 2.15.0
+  rotated-text bug tracked down (reproduced with a 1-line page; correct with FreeType
+  2.14.3 preloaded; only angles near the diagonals fail).
+- ✅ 519 tests pass. CI passes on Ubuntu 22.04, including the AppImage's self-test. On
+  Arch, `palimpsest-git`'s `check()` passes (509, 2 deselected), and `palimpsest-bin`
+  0.1.4, built from the real release, passes its self-test (304 font families) and opens
+  its window with no fontconfig warnings.
+
 ## 6. Testing strategy
 - **Unit tests** on `core/` against generated fixtures, with no GUI.
 - **Text round-trip checks:** after an edit, `get_text()` returns the expected string.
@@ -943,4 +1021,7 @@ Phase 9).
 | Underlines found by shape | A thin bar under text that isn't an underline moves with it | Only bars close under or through the text and not much longer than it; table rules are excluded; undo |
 | Simulated bold/italic | Looks cruder than a real face | Used only when neither the page nor the system has the face; the editor label says so |
 | Placed forms clip to their /BBox | Parts of objects cut off at the page edge | Far-reaching BBox (`FORM_REACH`); older forms widened on the next change; regression tests and a fuzz run |
-| AppImage built on a rolling distro | Won't start on older distros (glibc) | Build on the oldest target distro; `--self-test` to check |
+| AppImage built on a rolling distro | Won't start on older distros (glibc) | CI builds on Ubuntu 22.04; `--self-test` to check |
+| Bundled libraries reach programs the app starts | Host tools such as `fc-match` fail (no installed fonts) | `LD_LIBRARY_PATH` restored at start-up; self-test step "installed fonts" |
+| Bundled fontconfig older than the host's | Config warnings, other interface fonts | fontconfig and FreeType come from the host |
+| System libraries with rendering bugs (FreeType 2.15.0) | Distribution packages draw some rotated text wrongly | Documented; affected tests deselected in the PKGBUILD; the AppImage is unaffected |
