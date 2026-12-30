@@ -77,6 +77,24 @@ chmod +x Palimpsest-*-x86_64.AppImage
 
 It is built on Ubuntu 22.04 and runs on that and newer distributions.
 
+### Arch Linux
+
+The repository has a PKGBUILD for `palimpsest-git`, which builds the latest source
+with Arch's own Python packages and runs the tests:
+
+```bash
+git clone https://github.com/firew4lker/palimpsest.git
+cd palimpsest/packaging/arch
+makepkg -si
+```
+
+Run it again to update to the latest version. Start Palimpsest from your application
+menu, or with `palimpsest file.pdf`.
+
+Arch's MuPDF package currently draws rotated text, such as diagonal watermarks, as
+black shapes (seen with libmupdf 1.28.7-2), so Palimpsest installed this way shows it
+too. The AppImage has its own MuPDF and draws rotated text correctly.
+
 ## Setup (from source)
 
 ```bash
