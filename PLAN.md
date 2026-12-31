@@ -1123,7 +1123,8 @@ and read back with MuPDF; copy and paste of placed-form text was covered before
     the format bar, alignment and the last style remembered), plain text pasted from
     other applications, a self-test check "add text".
   - 0.2.0: Add Text Here in the page's right-click menu; the first release with adding
-    text complete (Phase 11), hence the new minor version.
+    text complete (Phase 11), hence the new minor version. Both released files (the
+    AppImage and the `.exe`) confirmed working by hand.
 - Arch Linux PKGBUILDs `palimpsest-git` and `palimpsest-bin`, and the FreeType 2.15.0
   rotated-text bug tracked down (reproduced with a 1-line page; correct with FreeType
   2.14.3 preloaded; only angles near the diagonals fail).
@@ -1172,6 +1173,7 @@ as six commits on the `windows` branch, tested in the VM and merged.
 - ✅ 0.1.8's released `.exe` works on the Windows 10 VM and on a fresh Windows 10 PC that
   never had Python (nothing to install: its bundled libraries, the C++ runtime included,
   are enough); the AppImage works on Linux.
+- ✅ 0.2.0's released `.exe` and AppImage work too (checked by hand).
 - **Open:** Windows 11 untested; files locked by other programs (e.g. Acrobat) still
   can't be saved over.
 
