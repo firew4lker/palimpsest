@@ -1106,7 +1106,7 @@ and read back with MuPDF; copy and paste of placed-form text was covered before
 ### After Phase 10 — Publishing ✔ done
 - Public repository on GitHub with the AGPL-3.0 `LICENSE`, a README with the name's
   story and screenshots (`docs/screenshots/make_screenshots.py`), and the CI workflow
-  above. Releases v0.1.0 to v0.2.0 (v0.1.6 to v0.2.0 are kept):
+  above. Releases v0.1.0 to v0.2.0 (only v0.2.0 is kept):
   - 0.1.1: PNG `.DirIcon`; workflow actions on Node.js 24.
   - 0.1.2: the AppImage finds installed fonts on newer systems (library path restored for
     child processes); self-test step "installed fonts".

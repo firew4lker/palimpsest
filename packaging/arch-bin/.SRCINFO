@@ -1,6 +1,6 @@
 pkgbase = palimpsest-bin
 	pkgdesc = A focused PDF editor: edit text in place in the document's own fonts, insert images, draw shapes, remove watermarks (AppImage build)
-	pkgver = 0.1.9
+	pkgver = 0.2.0
 	pkgrel = 1
 	url = https://github.com/firew4lker/palimpsest
 	arch = x86_64
@@ -13,10 +13,10 @@ pkgbase = palimpsest-bin
 	provides = palimpsest
 	conflicts = palimpsest
 	conflicts = palimpsest-git
-	noextract = Palimpsest-0.1.9-x86_64.AppImage
+	noextract = Palimpsest-0.2.0-x86_64.AppImage
 	options = !strip
 	options = !debug
-	source = https://github.com/firew4lker/palimpsest/releases/download/v0.1.9/Palimpsest-0.1.9-x86_64.AppImage
-	sha256sums = 2fa044b57238667b8c3a620ffc44f63c938f4dbddde722a5b9c9439dfa808940
+	source = https://github.com/firew4lker/palimpsest/releases/download/v0.2.0/Palimpsest-0.2.0-x86_64.AppImage
+	sha256sums = bfb8d9f144b86d546b2213a9568722c9ee3b2731be3057d36dc9901f29aca9af
 
 pkgname = palimpsest-bin
