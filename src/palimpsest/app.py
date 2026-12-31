@@ -64,6 +64,16 @@ def restore_system_library_path(environ: MutableMapping[str, str], bundle: str) 
         environ.pop("LD_LIBRARY_PATH", None)
 
 
+def set_up_windows() -> None:
+    """Windows only: our own taskbar button and icon (not Python's), and the font index
+    built in the background, ready for the first text edit."""
+    import ctypes
+
+    from palimpsest.core import windows_fonts
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("palimpsest.Palimpsest")
+    windows_fonts.index_in_background()
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv if argv is None else argv
     if getattr(sys, "frozen", False):
@@ -73,7 +83,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if "--self-test" in argv[1:]:
         from palimpsest.core import selftest
+        if sys.stdout is not None:      # a failure may quote text the console can't show
+            sys.stdout.reconfigure(errors="backslashreplace")
         return selftest.run()
+    if sys.platform == "win32":
+        set_up_windows()
     app = QApplication(argv)
     app.setOrganizationName("palimpsest")
     app.setApplicationName("Palimpsest")

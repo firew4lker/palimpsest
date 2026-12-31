@@ -21,6 +21,7 @@ the edit will use and whether the line got longer.
 from __future__ import annotations
 
 import math
+import sys
 
 import pymupdf
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
@@ -68,6 +69,9 @@ def qt_font(line: Line, style_index: int, logical_dpi: float) -> QFont:
     if st.word_spacing:
         font.setWordSpacing(st.word_spacing)
     font.setKerning(False)
+    if sys.platform == "win32":
+        # Hinting there rounds letter widths to whole pixels, which shows as uneven gaps.
+        font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
     return font
 
 

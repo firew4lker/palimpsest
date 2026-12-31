@@ -1,7 +1,8 @@
 """Error reporting: a log file, a dialog for unexpected errors, and crash detection.
 
 * Everything logged goes to ``palimpsest.log`` in the state folder
-  (``~/.local/state/palimpsest/Palimpsest``), rotated at 1 MB.
+  (``~/.local/state/palimpsest/Palimpsest``; on Windows,
+  ``%LOCALAPPDATA%\\palimpsest\\Palimpsest\\State``), rotated at 1 MB.
 * An uncaught Python exception (in a slot, a timer, a thread) is logged and shown in a
   dialog with a copyable report, instead of being lost on the terminal.
 * A hard crash (segfault in a C library) is written to ``crash.log`` by
@@ -168,6 +169,11 @@ class ErrorReporter:
             self._old_hooks = None
         if self._crash_file is not None:
             faulthandler.disable()
+            if sys.platform == "win32":
+                # There faulthandler also writes down errors that Windows' own code (such
+                # as the file dialogs) raises and handles. The app is closing normally,
+                # so they were no crash: don't report one at the next start.
+                self._crash_file.truncate(0)
             self._crash_file.close()
             self._crash_file = None
         if self._handler is not None:
@@ -197,7 +203,8 @@ class ErrorReporter:
         report = format_report(exc_type, exc, tb)
         app = QApplication.instance()
         if app is None or self._showing:
-            sys.__stderr__.write(report)
+            if sys.__stderr__ is not None:      # (None without a console on Windows)
+                sys.__stderr__.write(report)
             return
         if threading.current_thread() is not threading.main_thread():
             QTimer.singleShot(0, app, lambda: self._show_unexpected(exc_type, exc, report))
