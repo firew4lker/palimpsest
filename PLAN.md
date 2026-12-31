@@ -1,6 +1,6 @@
 # Palimpsest — Project Plan
 
-A focused, open-source (AGPL-3.0) PDF editor for Linux, inspired by Master PDF Editor 4,
+A focused, open-source (AGPL-3.0) PDF editor for Linux and Windows, inspired by Master PDF Editor 4,
 covering only the editing features that matter for this project.
 
 **The name.** A palimpsest is a manuscript page scraped clean and written over, with the
@@ -43,7 +43,7 @@ adding them later, but no work goes into them now.
 | GUI | PySide6 (Qt 6) | Native-looking Linux desktop UI, QGraphicsView for the page canvas |
 | PDF engine | PyMuPDF (`pymupdf`) | Rendering, text extraction with font/position info, MuPDF's content filter (precise object removal), text insertion, font handling, page ops |
 | Low-level PDF | pikepdf (qpdf) | Precise content-stream parsing/rewriting (watermark removal), repair of broken files |
-| Font matching | fontconfig (`fc-match`) | Pick a system font that resembles a missing/subsetted font |
+| Font matching | fontconfig (`fc-match`); on Windows `core/windows_fonts.py` | Pick a system font that resembles a missing/subsetted font |
 | Font files | fontTools | Subset fallback fonts before embedding; Adobe Glyph List; built-in Type1/CFF encodings |
 | Tests | pytest | Core logic is Qt-free and testable headlessly |
 | Packaging | PyInstaller + appimagetool → AppImage | Single-file distribution on Linux |
@@ -1011,29 +1011,44 @@ Phase 9).
   0.1.4, built from the real release, passes its self-test (304 font families) and opens
   its window with no fontconfig warnings.
 
-### Windows — tried, not supported for now
-Tried on Windows 10 in a VM (`scripts/test-windows.ps1`: Python, the code and qpdf in one
-folder; the version, the self-test, import-order checks, a window start and the tests,
-zipped) and briefly in CI (an informational `windows-latest` job, removed again: until
-the font lookup works it only fails, and its tests hung).
-- **Works:** installing (all dependencies have Windows wheels), starting, the window;
-  6 of the self-test's 10 steps (open, edit text in its own font, image and shape tools,
-  delete an image or a page).
+### Windows port ✔ done (on `main`, not released yet)
+First tried on Windows 10 in a VM (`scripts/test-windows.ps1`) and briefly in CI (an
+informational `windows-latest` job, removed: it only failed, and its tests hung). Then
+ported in a Claude session on that Windows machine, delivered as six patches
+(`palimpsest-windows-port.zip`) against `27a22d6`, reviewed and tested on Linux, applied
+as six commits on the `windows` branch, tested in the VM and merged.
+- **Fonts** (`core/windows_fonts.py`): does what `fc-match` and `fc-list` do, with
+  fontTools: faces from the registry and the system and per-user font folders, ranked by
+  family (with metric twins, e.g. Liberation Serif → Times New Roman), italic, weight and
+  width; characters looked for in common fonts first, then in all. `core/fonts.py` uses
+  it when `sys.platform == "win32"`. The index (about 380 files, 0.35–1.5 s) is built in
+  the background at start-up.
+- **Saving over the open file** (`core/session.py`): MuPDF keeps the file open and
+  Windows won't replace an open file ("Access is denied"), so on Windows the PDF is read
+  into memory when opened. Saving over a read-only file is a normal save error, with no
+  temporary file left. The self-test now also saves over the open file. (This was the
+  hang: the failed save opened an error dialog.)
+- **Desktop:** no hinting in the text editor (uneven letter gaps), Palimpsest's own
+  taskbar button, no false crash report at the next start (`faulthandler` also logs
+  errors Windows handles itself), no failure without a console.
 - **Import order:** PyMuPDF or onnxruntime imported before Qt makes the Qt import crash
-  (access violation), most likely an older `msvcp140.dll` that Qt then uses; Qt first is
-  fine. `app.py` and `tests/conftest.py` import Qt first, and a test checks it. On
-  `windows-latest` (newer C++ runtimes installed) no order crashed.
-- **Fonts:** installed fonts are found with fontconfig (`fc-match`, `fc-list`), which
-  Windows doesn't have, so the self-test's "installed fonts" step fails, and fallback
-  fonts fail (3 more steps).
-- **Tests:** the fixtures need `fc-match` and DejaVu Sans, so most tests can't be set up
-  (errors, not failures); on `windows-latest` the suite then hung around
-  `test_polish.py::test_cancelled_preferences_change_nothing`, cause not found.
-- **Needed for a Windows version:** (1) a font lookup without fontconfig, reading
-  `C:\Windows\Fonts` with fontTools into the same family → file list (also useful for
-  macOS); (2) fixtures without fontconfig, and the hang found (pytest's
-  `faulthandler_timeout`, a job time limit); (3) a PyInstaller build made in CI; (4)
-  code signing, or Windows warns about an unknown publisher.
+  (access violation), most likely an older `msvcp140.dll` that Qt then uses (not on
+  `windows-latest`, which has newer C++ runtimes). `app.py` and `tests/conftest.py`
+  import Qt first, and a test checks it.
+- **Tests:** test PDFs use Segoe UI and Georgia on Windows, saved files are checked with
+  pikepdf when the `qpdf` program is missing, `tests/test_windows.py` (10 tests, skipped
+  elsewhere) covers the Windows parts.
+- **Build** (`packaging/build_windows.ps1`, the spec's Windows section, `make_ico.py`): a
+  single `Palimpsest-<version>-x86_64.exe` (56 MB) and a folder (129 MB), without unused
+  Qt libraries and PyMuPDF's layout models; not code-signed, so SmartScreen may warn.
+- ✅ Windows 10 VM, branch `windows`: self-test all 10 steps (209 font families), the
+  window stays open, 530 tests pass, 3 skipped (two Linux-only, one needs LibreOffice).
+  Linux: 523 pass, 10 skipped (the Windows tests); Arch's system Python 521 pass (2
+  deselected); an AppImage built from it bundles the same libraries and passes its
+  self-test.
+- **Open:** a Windows CI job (tests and the `.exe` build), the `.exe` attached to
+  releases, Windows 11 and a PC that never had Python untested; files locked by other
+  programs (e.g. Acrobat) still can't be saved over.
 
 ## 6. Testing strategy
 - **Unit tests** on `core/` against generated fixtures, with no GUI.
