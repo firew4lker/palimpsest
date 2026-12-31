@@ -9,7 +9,7 @@
 
 pkgname=palimpsest-bin
 _pkgname=palimpsest
-pkgver=0.1.8
+pkgver=0.1.9
 pkgrel=1
 pkgdesc="A focused PDF editor: edit text in place in the document's own fonts, insert images, draw shapes, remove watermarks (AppImage build)"
 arch=('x86_64')
@@ -22,7 +22,7 @@ options=('!strip' '!debug')
 _appimage="Palimpsest-$pkgver-x86_64.AppImage"
 source=("$url/releases/download/v$pkgver/$_appimage")
 noextract=("$_appimage")
-sha256sums=('bf36deea9a9e1715fc67e5cc4390758b0167884bd1ab07b832ef60ce0d9850cd')
+sha256sums=('2fa044b57238667b8c3a620ffc44f63c938f4dbddde722a5b9c9439dfa808940')
 
 prepare() {
     rm -rf squashfs-root
