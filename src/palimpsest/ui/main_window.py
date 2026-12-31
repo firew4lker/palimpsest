@@ -289,6 +289,8 @@ class MainWindow(QMainWindow):
         self.insert_image_action = self._local_action(
             self.page_view, "Insert &Image…", lambda: self.insert_image(), None,
             "insert-image")
+        self.add_text_here_action = self._local_action(
+            self.page_view, "Add Te&xt Here", self.add_text_here, None)
         # Shapes: the tools (checkable, one at a time) and their style.
         self._shape_style = S.Style.from_json(str(self._settings.value("shape_style", "")))
         try:
@@ -541,7 +543,7 @@ class MainWindow(QMainWindow):
         self.page_view.set_context_actions([
             self.edit_text_action, self.edit_paragraph_action, None,
             self.cut_action, self.copy_action, self.paste_action,
-            self.insert_image_action, self.shape_menu, None,
+            self.add_text_here_action, self.insert_image_action, self.shape_menu, None,
             self.shape_style_action, self.image_size_action, self.opacity_action,
             self.arrange_menu, None,
             self.delete_selection_action, self.delete_everywhere_action, None,
@@ -1080,6 +1082,22 @@ class MainWindow(QMainWindow):
             "Adding text — Ctrl+Enter or click elsewhere to add, Enter for a new line, "
             "Esc to cancel")
         return True
+
+    def add_text_here(self) -> bool:
+        """Open the editor for new text at the right-clicked point (else at the middle
+        of what the view shows of the current page)."""
+        if self._session is None:
+            return False
+        point = self.page_view.context_point
+        if point is not None:
+            index, at = point[0], (point[1].x(), point[1].y())
+        else:
+            index = self.page_view.current_page
+            at = self.page_view.visible_centre(index)
+            if at is None:
+                w, h = self._session.page_size(index)
+                at = (w / 2, h / 2)
+        return self.add_text(index, at)
 
     def _commit_new_text(self, target: NewText, overlay) -> bool:
         text = overlay.text if overlay is not None else ""
@@ -2010,6 +2028,7 @@ class MainWindow(QMainWindow):
         self._update_paste_action()
         self._update_object_actions()
         self.insert_image_action.setEnabled(has_doc and self._editing is None)
+        self.add_text_here_action.setEnabled(has_doc and self._editing is None)
         for action in self.draw_actions:
             action.setEnabled(has_doc and self._editing is None)
         self.style_controls.setEnabled(has_doc and self._editing is None)

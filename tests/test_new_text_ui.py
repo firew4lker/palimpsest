@@ -361,3 +361,39 @@ def test_whitespace_on_the_clipboard_is_nothing_to_paste(open_win, qapp):
     set_clipboard_text(qapp, "   ")
     assert not win.paste()
     assert not win.session.can_undo and not win.errors
+
+
+# ------------------------------------------------------ the right-click menu
+
+def test_add_text_here_is_in_the_right_click_menu(open_win):
+    win = open_win()
+    actions = win.page_view._context_actions
+    assert win.add_text_here_action in actions
+    assert actions.index(win.add_text_here_action) == \
+        actions.index(win.insert_image_action) - 1
+    assert win.add_text_here_action.isEnabled()
+
+
+def test_add_text_here_opens_the_editor_where_right_clicked(open_win, qapp):
+    win = open_win()
+    win.page_view.context_point = (0, QPointF(150, 620))
+    try:
+        win.add_text_here_action.trigger()
+    finally:
+        win.page_view.context_point = None
+    overlay = editor(win)
+    assert (overlay.pos().x(), overlay.pos().y()) == pytest.approx((150, 620))
+    assert overlay.width is None
+    type_text(win, "From the menu")
+    add(win, qapp)
+    [obj] = win.page_view.selection
+    assert obj.display_bbox[:2] == pytest.approx((150, 620), abs=1.0)
+    assert win.add_text_here_action.isEnabled()               # enabled again after
+
+
+def test_add_text_here_without_a_click_uses_the_view_centre(open_win):
+    win = open_win()
+    centre = win.page_view.visible_centre(0)     # (opening the editor may scroll)
+    win.add_text_here_action.trigger()
+    assert (editor(win).pos().x(), editor(win).pos().y()) == pytest.approx(centre)
+    assert not win.add_text_here_action.isEnabled()          # not while editing

@@ -384,6 +384,9 @@ toolbar row, adds new text to the page:
 - or **drag** a box: the text wraps at its width, and the box grows downwards as you
   type.
 
+Or right-click on the page and choose **Add Text Here**: the editor opens at that point,
+as after a click with the tool.
+
 An editor opens there with the [format bar](#formatting-text), in the style you used
 last (Palimpsest remembers it, also after a restart; at first Helvetica 12 pt, black).
 **Enter** starts a new line; **Ctrl+Enter** or a click elsewhere adds the text, and
