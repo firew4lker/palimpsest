@@ -5,7 +5,9 @@ Shape Style dialog."""
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import (
+    QBrush, QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap,
+)
 from PySide6.QtWidgets import (
     QColorDialog, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
     QGraphicsItem, QGridLayout, QHBoxLayout, QLabel, QMenu, QToolButton, QVBoxLayout,
@@ -118,7 +120,8 @@ class ShapePreviewItem(QGraphicsItem):
 
 
 def tool_icon(tool: str, size: int = 22) -> QIcon:
-    """Icons for the shape tools, drawn here so they look the same everywhere."""
+    """Icons for the tools (select, text, shapes), drawn here so they look the same
+    everywhere."""
     pixmap = QPixmap(size, size)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
@@ -139,6 +142,14 @@ def tool_icon(tool: str, size: int = 22) -> QIcon:
         painter.setPen(QPen(ink, 1.2))
         painter.setBrush(QBrush(QColor("#ffffff")))
         painter.drawPath(path)
+    elif tool == "text":
+        font = QFont("serif")
+        font.setStyleHint(QFont.StyleHint.Serif)
+        font.setPixelSize(round(size * 0.8))
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(QPen(ink))
+        painter.drawText(QRectF(0, 0, size, size), Qt.AlignmentFlag.AlignCenter, "T")
     else:
         kind = TOOLS[tool][0]
         if kind == S.LINE:

@@ -821,3 +821,194 @@ class ParagraphOverlay(_Formatting, QGraphicsObject):
     @property
     def finished(self) -> bool:
         return self._done
+
+
+# ================================================================ new text
+
+class NewTextOverlay(_Formatting, QGraphicsObject):
+    """An empty editor for new text (G13), its top-left at a displayed point of the page:
+    as wide as its longest line, or wrapping at ``width`` points. The line pitch is
+    1.2 × the largest size on each line, as the text will be written. Enter starts a new
+    line; Ctrl+Enter or a click elsewhere adds the text; Escape cancels."""
+
+    committed = Signal(str)
+    cancelled = Signal()
+    textChanged = Signal(str)
+    show_info = True
+
+    def __init__(self, at: tuple[float, float], width: float | None, fmt: Format,
+                 parent: QGraphicsItem, families=None) -> None:
+        QGraphicsObject.__init__(self, parent)
+        from palimpsest.core.new_text import LINE_PITCH
+        self._pitch_factor = LINE_PITCH
+        self._done = False
+        self.setZValue(20)
+        self.setPos(*at)
+        self.width = width
+        self.editor = _ParagraphEdit()
+        self.editor.setAcceptRichText(False)
+        self.editor.setFrameShape(QTextEdit.Shape.NoFrame)
+        self.editor.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.editor.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.editor.setLineWrapMode(QTextEdit.LineWrapMode.WidgetWidth if width
+                                    else QTextEdit.LineWrapMode.NoWrap)
+        self.editor.document().setDocumentMargin(0)
+        self._dpi = self.editor.logicalDpiY() or 96
+        self._fallback = fmt
+        base = QFont(fmt.family)
+        base.setKerning(False)
+        if sys.platform == "win32":
+            base.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+        self._base = base
+        self.editor.setFont(char_format(fmt, base, self._dpi).font())
+        self.editor.setStyleSheet(
+            "QTextEdit { border: 1px dashed #1e78ff; padding: 0px; margin: 0px;"
+            f" background: rgba({EDITOR_BACKGROUND.red()}, {EDITOR_BACKGROUND.green()},"
+            f" {EDITOR_BACKGROUND.blue()}, {EDITOR_BACKGROUND.alpha()});"
+            " selection-background-color: #9cc3ff; }")
+        self._fill([])
+        self.editor.setCurrentCharFormat(char_format(fmt, base, self._dpi))
+
+        self.proxy = QGraphicsProxyWidget(self)
+        self.proxy.setWidget(self.editor)
+        self._fit()
+
+        self.info = QLabel()
+        self.info.setStyleSheet("QLabel { background: #fffbe6; color: #333;"
+                                " border: 1px solid #d0b44c; padding: 0px 2px; }")
+        info_font = QFont(self.info.font())
+        info_font.setPointSizeF(INFO_SIZE * 72 / self._dpi)
+        self.info.setFont(info_font)
+        self.info_proxy = QGraphicsProxyWidget(self)
+        self.info_proxy.setWidget(self.info)
+        self.info.setVisible(False)
+        self._make_bar(families)
+        self._place_info()
+
+        self.editor.textChanged.connect(self._on_text_changed)
+        self.editor.commit.connect(self._commit)
+        self.editor.cancelled.connect(self._cancel)
+        self.editor.formatKey.connect(self.toggle)
+
+    # ------------------------------------------------------------- geometry
+
+    def boundingRect(self) -> QRectF:
+        return QRectF()
+
+    def paint(self, painter, option, widget=None) -> None:
+        pass
+
+    def _line_pitches(self) -> None:
+        """Each block's line height: 1.2 × its largest size (or the size typed next)."""
+        document = self.editor.document()
+        cursor = QTextCursor(document)
+        typing = (format_of(self.editor.currentCharFormat()) or self._fallback).size
+        document.blockSignals(True)
+        cursor.beginEditBlock()
+        block = document.begin()
+        while block.isValid():
+            sizes = []
+            it = block.begin()
+            while not it.atEnd():
+                fragment = it.fragment()
+                if fragment.isValid():
+                    fmt = format_of(fragment.charFormat())
+                    sizes.append(fmt.size if fmt else self._fallback.size)
+                it += 1
+            pitch = self._pitch_factor * max(sizes or [typing])
+            if abs(block.blockFormat().lineHeight() - pitch) > 0.01:
+                fmt = QTextBlockFormat(block.blockFormat())
+                fmt.setLineHeight(pitch, QTextBlockFormat.LineHeightTypes.FixedHeight.value)
+                cursor.setPosition(block.position())
+                cursor.setBlockFormat(fmt)
+            block = block.next()
+        cursor.endEditBlock()
+        document.blockSignals(False)
+
+    def _fit(self) -> None:
+        self._line_pitches()
+        document = self.editor.document()
+        typing = (format_of(self.editor.currentCharFormat()) or self._fallback).size
+        if self.width:
+            width = self.width
+        else:
+            width = document.idealWidth() + max(4.0, typing * 0.6)  # room for the cursor
+        self.editor.setFixedWidth(math.ceil(width) + 2)
+        height = document.documentLayout().documentSize().height()
+        height = max(height, self._pitch_factor * typing) + 2
+        self.editor.setFixedHeight(math.ceil(height))
+        size = (self.editor.width(), self.editor.height())
+        self.proxy.setMinimumSize(*size)
+        self.proxy.setMaximumSize(*size)
+        self.proxy.resize(*size)
+
+    def _place_info(self) -> None:
+        self.info.adjustSize()
+        self.info_proxy.setPos(0, -self.info.height() - 1)
+        self._place_bar()
+
+    # ---------------------------------------------------------------- state
+
+    @property
+    def text(self) -> str:
+        return self.editor.toPlainText()
+
+    @property
+    def text_formats(self) -> list[Format]:
+        """One format per character of ``text`` (a line break: as the character
+        before it)."""
+        out: list[Format] = []
+        for fmt in self.formats:
+            out.append(fmt or (out[-1] if out else self._fallback))
+        return out
+
+    def last_format(self) -> Format:
+        """The format at the end of the text (for the next new text)."""
+        formats = [f for f in self.formats if f is not None]
+        return formats[-1] if formats else self.format_at_cursor()
+
+    def focus(self) -> None:
+        self.proxy.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.editor.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def show_plan(self, plan, problem: str = "") -> None:
+        """``plan``: a ``new_text.AddPlan`` (None: nothing to say yet)."""
+        if problem:
+            message = "⚠ " + problem
+        elif plan is None or not self.show_info or not plan.lines:
+            message = ""
+        else:
+            parts = ["⚠ Font substituted: " + ", ".join(plan.substitutes)] \
+                if plan.substitutes else []
+            parts += plan.notes
+            if len(plan.lines) > 1:
+                parts.append(f"{len(plan.lines)} lines")
+            parts.append("Ctrl+Enter to add")
+            message = " · ".join(parts)
+        self.info.setText(message)
+        self.info.setVisible(bool(message))
+        self._place_info()
+
+    def _on_text_changed(self) -> None:
+        self._fit()
+        self.textChanged.emit(self.text)
+
+    def _format_applied(self) -> None:
+        self._fit()
+        self.textChanged.emit(self.text)
+
+    def _commit(self) -> None:
+        if self._done:
+            return
+        self._done = True
+        self.committed.emit(self.text)
+
+    def _cancel(self) -> None:
+        if self._done:
+            return
+        self._done = True
+        self.cancelled.emit()
+
+    @property
+    def finished(self) -> bool:
+        return self._done

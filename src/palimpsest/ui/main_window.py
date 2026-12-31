@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import json
+from dataclasses import dataclass
 
 from PySide6.QtCore import (
     QBuffer, QByteArray, QEvent, QIODevice, QMimeData, QObject, QSettings, Qt, QTimer,
@@ -24,7 +25,10 @@ from palimpsest import __version__
 from palimpsest.core import (
     drawing, objects, pages, paragraph, placement, text_edit, watermarks,
 )
+from palimpsest.core import new_text
 from palimpsest.core import shapes as S
+from palimpsest.core.formatting import Format
+from palimpsest.core.paragraph import Align
 from palimpsest.core.objects import Kind, ObjectError, PageObject
 from palimpsest.core.pages import PageError
 from palimpsest.core.session import DocumentError, DocumentSession, PasswordRequired, SaveError
@@ -37,6 +41,15 @@ from palimpsest.ui.preferences import MB, Preferences, PreferencesDialog
 from palimpsest.ui.shortcuts import ShortcutManager, ShortcutsDialog, plain_label
 from palimpsest.ui.notice import NoticeBar
 from palimpsest.ui.thumbnails import ThumbnailPanel
+
+
+@dataclass
+class NewText:
+    """Where the editor for new text was opened (what ``_editing`` holds for it)."""
+    page: int
+    at: tuple[float, float]       # displayed top-left
+    width: float | None           # None: lines as typed
+    align: Align = Align.LEFT
 
 APP_NAME = "Palimpsest"
 MAX_RECENT = 10
@@ -249,20 +262,28 @@ class MainWindow(QMainWindow):
             recent = []
         self._recent_colors: list[str] = [c for c in recent if isinstance(c, str)]
         self._sticky_tool = False      # keep the tool after drawing (double-clicked)
+        self._keep_text_tool = False   # ... the text tool, while its editor is open
         self.tool_actions: dict[str, QAction] = {}
         tools_group = QActionGroup(self)
-        for tool, label in [("", "&Select"), *[(t, lbl) for t, (_k, lbl) in TOOLS.items()]]:
-            action = self._action(label, lambda _c=False, t=tool: self.set_tool(t))
+        tools = [("", "&Select"), ("text", "&Text"),
+                 *[(t, lbl) for t, (_k, lbl) in TOOLS.items()]]
+        for tool, label in tools:
+            action = self._action(label, lambda _c=False, t=tool: self.set_tool(t),
+                                  "Ctrl+Shift+T" if tool == "text" else None)
             action.setCheckable(True)
             action.setIcon(tool_icon(tool or "select"))
-            action.setToolTip({"": "Select and move objects (Esc)"}.get(
-                tool, f"Draw {plain_label(label).lower()} (double-click: keep the tool)"))
+            action.setToolTip({
+                "": "Select and move objects (Esc)",
+                "text": "Add text: click for a line, drag for a box that wraps "
+                        "(Ctrl+Shift+T; double-click: keep the tool)",
+            }.get(tool, f"Draw {plain_label(label).lower()} (double-click: keep the tool)"))
             tools_group.addAction(action)
             self.tool_actions[tool] = action
         self.tool_actions[""].setChecked(True)
-        (self.select_tool_action, self.line_tool_action, self.arrow_tool_action,
-         self.rect_tool_action, self.rounded_tool_action,
+        (self.select_tool_action, self.text_tool_action, self.line_tool_action,
+         self.arrow_tool_action, self.rect_tool_action, self.rounded_tool_action,
          self.ellipse_tool_action) = self.tool_actions.values()
+        self._text_format = Format(family="Helvetica", size=12.0)   # for the next new text
         self.shape_style_action = self._local_action(
             self.page_view, "Shape St&yle…", self.shape_style_dialog, None)
         # Objects: size, opacity, stacking order.
@@ -430,10 +451,11 @@ class MainWindow(QMainWindow):
         format_menu.addAction(self.opacity_action)
 
         insert_menu = bar.addMenu("&Insert")
+        insert_menu.addAction(self.text_tool_action)
         insert_menu.addAction(self.insert_image_action)
         self.shape_menu = insert_menu.addMenu("S&hape")
         for tool, action in self.tool_actions.items():
-            if tool:
+            if tool in TOOLS:
                 self.shape_menu.addAction(action)
 
         self.arrange_menu = bar.addMenu("&Arrange")
@@ -610,6 +632,7 @@ class MainWindow(QMainWindow):
         self.page_view.overlayClicked.connect(self._explain_overlay)
         self.page_view.shape_for_tool = self._shape_for_tool
         self.page_view.shapeDrawn.connect(self.draw_shape)
+        self.page_view.textPlaced.connect(self.add_text)
         self.page_view.shapeEndsRequested.connect(self.move_shape_ends)
         self.page_view.toolChanged.connect(self._on_tool_changed)
         self.style_controls.edited.connect(self._style_edited)
@@ -920,6 +943,14 @@ class MainWindow(QMainWindow):
         if self._editing is None or overlay is None:
             return
         obj, target = self._editing
+        if isinstance(target, NewText):
+            try:
+                overlay.show_plan(new_text.plan_text(
+                    self._session, target.page, overlay.text, overlay.text_formats,
+                    width=target.width, align=target.align))
+            except text_edit.TextEditError as exc:
+                overlay.show_plan(None, str(exc))
+            return
         formats = self._edit_formats(overlay)
         if isinstance(target, paragraph.Paragraph):
             try:
@@ -938,6 +969,7 @@ class MainWindow(QMainWindow):
         if self._editing is None:
             return
         self._editing = None
+        self._keep_text_tool = False
         self._plan_timer.stop()
         self.page_view.finish_text_edit()
         self.statusBar().clearMessage()
@@ -950,6 +982,8 @@ class MainWindow(QMainWindow):
             return True
         obj, line = self._editing
         overlay = self.page_view.text_overlay
+        if isinstance(line, NewText):
+            return self._commit_new_text(line, overlay)
         text = overlay.text if overlay is not None else line.text
         formats = self._edit_formats(overlay)
         self._editing = None
@@ -982,6 +1016,70 @@ class MainWindow(QMainWindow):
         if plan.substitutes:
             message += " — font substituted: " + ", ".join(plan.substitutes)
         self.statusBar().showMessage(message, 6000)
+        return True
+
+    # ------------------------------------------------------------------ new text
+
+    def add_text(self, index: int, at, width: float | None = None) -> bool:
+        """Open an editor for new text on page ``index``: its top-left at ``at``
+        (displayed points), wrapping at ``width`` points if given. Ctrl+Enter or a click
+        elsewhere adds the text (``_commit_new_text``), Esc cancels."""
+        if self._session is None:
+            return False
+        self.commit_text_edit()
+        keep = self._sticky_tool and self.page_view.tool == "text"
+        self.set_tool("")
+        self._keep_text_tool = keep
+        overlay = self.page_view.start_new_text(index, at, width, self._text_format)
+        overlay.committed.connect(lambda _text: QTimer.singleShot(0, self.commit_text_edit))
+        overlay.cancelled.connect(lambda: QTimer.singleShot(0, self.cancel_text_edit))
+        overlay.textChanged.connect(lambda _text: self._plan_timer.start())
+        self._editing = (None, NewText(index, (float(at[0]), float(at[1])), width))
+        self._update_ui()
+        self.statusBar().showMessage(
+            "Adding text — Ctrl+Enter or click elsewhere to add, Enter for a new line, "
+            "Esc to cancel")
+        return True
+
+    def _commit_new_text(self, target: NewText, overlay) -> bool:
+        text = overlay.text if overlay is not None else ""
+        formats = overlay.text_formats if overlay is not None else None
+        if overlay is not None:
+            self._text_format = overlay.last_format()
+        self._editing = None
+        self._plan_timer.stop()
+        self.page_view.finish_text_edit()
+        self.statusBar().clearMessage()
+        keep, self._keep_text_tool = self._keep_text_tool, False
+        if not text.strip():
+            self._update_ui()
+            if keep:
+                self.set_tool("text", sticky=True)
+            return True
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            plan = new_text.plan_text(self._session, target.page, text, formats,
+                                      width=target.width, align=target.align)
+            added = new_text.insert_text(self._session, target.page, target.at, text,
+                                         formats, width=target.width, align=target.align)
+        except text_edit.TextEditError as exc:
+            QApplication.restoreOverrideCursor()
+            self._show_error("Could not add the text", str(exc))
+            self._update_ui()
+            return False
+        except BaseException:
+            QApplication.restoreOverrideCursor()
+            self._update_ui()
+            raise
+        QApplication.restoreOverrideCursor()
+        self._after_edit(None)
+        self.page_view.set_selection(added)
+        message = "Text added"
+        if plan.substitutes:
+            message += " — font substituted: " + ", ".join(plan.substitutes)
+        self.statusBar().showMessage(message, 6000)
+        if keep:
+            self.set_tool("text", sticky=True)
         return True
 
     def _commit_paragraph(self, obj: PageObject, para: paragraph.Paragraph,
@@ -1218,9 +1316,14 @@ class MainWindow(QMainWindow):
         self._update_style_controls()
         if tool:
             kept = " (kept: double-clicked)" if self._sticky_tool else ""
-            self.statusBar().showMessage(
-                f"Drag on the page to draw: Shift for a square, circle or 15° steps, "
-                f"Alt from the centre, Esc to stop{kept}")
+            if tool == "text":
+                self.statusBar().showMessage(
+                    f"Click on the page for a line of text, or drag a box for text that "
+                    f"wraps; Esc to stop{kept}")
+            else:
+                self.statusBar().showMessage(
+                    f"Drag on the page to draw: Shift for a square, circle or 15° steps, "
+                    f"Alt from the centre, Esc to stop{kept}")
 
     def _shape_for_tool(self, tool: str, p0, p1) -> S.Shape:
         """The shape ``tool`` draws between two displayed points, in the current style."""
@@ -1284,7 +1387,7 @@ class MainWindow(QMainWindow):
             return
         tool = self.page_view.tool
         self.style_controls.set_style(self._shape_style)
-        self.style_controls.set_context({TOOLS[tool][0]} if tool else set())
+        self.style_controls.set_context({TOOLS[tool][0]} if tool in TOOLS else set())
 
     def _style_edited(self, name: str, value) -> None:
         """A style control changed: restyle the selected shapes, or set the style of

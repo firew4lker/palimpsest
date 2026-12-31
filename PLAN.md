@@ -1056,13 +1056,18 @@ Steps, in order (each usable on its own):
    cropped pages, exact read-back and `qpdf --check`, fonts, sizes, colours and
    underline, fallback per character, wrapping and the four alignments, the form and its
    info, edit / move / delete afterwards, undo / redo, bad input).
-2. **Tool:** Insert ▸ Text (Ctrl+Shift+T, if still free then; no single-key shortcuts
-   are used yet) and a toolbar button, next to the shapes:
+2. ✔ **Tool:** Insert ▸ Text (Ctrl+Shift+T) and a toolbar button "T" after Select, in the
+   tools group with the shapes:
    - click: a single line at that point; drag: a box of that width that wraps (its height
-     grows with the text);
-   - the editor opens there with the format bar, in the last-used style; Enter starts a
-     new line, Ctrl+Enter or a click outside adds the text, Esc cancels (nothing added);
-   - afterwards the new text is selected and the tool goes back to Select.
+     grows with the text; a drag narrower than 12 pt counts as a click);
+   - the editor (`NewTextOverlay`) opens there with the format bar, in the last-used
+     style (remembered for the session; step 3 keeps it); Enter starts a new line,
+     Ctrl+Enter or a click outside adds the text, Esc cancels (nothing added); its info
+     line shows fallback fonts, the number of lines and "Ctrl+Enter to add";
+   - afterwards the new text is selected and the tool goes back to Select (double-click
+     the button to keep it, as for shapes).
+   Text is left-aligned for now: the alignment control comes with step 3.
+   Tests: `tests/test_new_text_ui.py` (10).
 3. **Fonts and defaults:** the font menu ordered as in §4.7b; the last-used font, size,
    colour and alignment remembered (Preferences, like the shape style).
 4. **Paste plain text:** text on the clipboard from another application (no fragment, no

@@ -27,7 +27,10 @@ it. A line or arrow has a handle at each end instead (Shift: 15° steps), and
 Drawing: with a shape tool chosen (``set_tool``), dragging on a page draws that shape,
 previewed live in the style ``shape_for_tool`` gives (Shift: square, circle or 15°
 steps; Alt: from the centre; Esc cancels); a click without a drag makes a default-sized
-one. On release ``shapeDrawn`` asks the main window to draw it.
+one. On release ``shapeDrawn`` asks the main window to draw it. The text tool ("text")
+works the same way: a click gives a point, a drag a dashed box of that width, and
+``textPlaced`` asks the main window to open an editor for new text there
+(``start_new_text``).
 
 Text editing: double-clicking text asks (``textEditRequested``) for an inline
 editor, which the main window opens with ``start_text_edit`` (one line) or
@@ -61,7 +64,7 @@ from palimpsest.core.text_edit import Line
 from palimpsest.ui.imaging import render_pixmap
 from palimpsest.core.paragraph import Paragraph
 from palimpsest.ui.shape_tools import ShapePreviewItem
-from palimpsest.ui.text_overlay import ParagraphOverlay, TextOverlay
+from palimpsest.ui.text_overlay import NewTextOverlay, ParagraphOverlay, TextOverlay
 
 PAGE_GAP = 12.0                 # points between and around pages
 BASE_SCALE = 96 / 72            # screen pixels per point at 100% zoom
@@ -203,7 +206,8 @@ class PageView(QGraphicsView):
     overlayClicked = Signal(str, object)   # kind (objects.overlay_at), global QPoint   # a move is being shown, not yet applied
     shapeDrawn = Signal(int, str, object, object)   # page, tool, two displayed points
     shapeEndsRequested = Signal(object, object, object)  # line object, new ends
-    toolChanged = Signal(str)                       # "" (select) or a shape tool
+    toolChanged = Signal(str)                       # "" (select), "text" or a shape tool
+    textPlaced = Signal(int, object, object)  # page, displayed top-left, width or None
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -690,7 +694,9 @@ class PageView(QGraphicsView):
         self.cancel_drawing()
         self._tool = tool
         self._set_hover(None)
-        if tool:
+        if tool == "text":
+            self.viewport().setCursor(Qt.CursorShape.IBeamCursor)
+        elif tool:
             self.viewport().setCursor(Qt.CursorShape.CrossCursor)
         else:
             self.viewport().unsetCursor()
@@ -720,6 +726,9 @@ class PageView(QGraphicsView):
         if drawing["item"] is None and \
                 (pos - drawing["pos"]).manhattanLength() < DRAG_THRESHOLD:
             return
+        if self._tool == "text":
+            self._text_box_to(self._local_point(drawing["index"], pos))
+            return
         shape = self._drawn_shape(self._local_point(drawing["index"], pos), modifiers)
         if shape is None:
             return
@@ -739,6 +748,14 @@ class PageView(QGraphicsView):
             self.scene().removeItem(drawing["item"])
         if not apply:
             return
+        if self._tool == "text":
+            start = drawing["start"]
+            box = drawing["shape"]          # the dragged box, or None for a click
+            if box is None:
+                self.textPlaced.emit(drawing["index"], (start.x(), start.y()), None)
+            else:
+                self.textPlaced.emit(drawing["index"], (box.left(), box.top()), box.width())
+            return
         if drawing["item"] is None:        # a click: a default-sized shape
             self._drawing = drawing
             shape = self._drawn_shape(None, modifiers)
@@ -747,6 +764,22 @@ class PageView(QGraphicsView):
             shape = drawing["shape"]
         if shape is not None:
             self.shapeDrawn.emit(drawing["index"], self._tool, shape.p0, shape.p1)
+
+    MIN_TEXT_WIDTH = 12.0     # points: a narrower drag places a line, like a click
+
+    def _text_box_to(self, end: QPointF) -> None:
+        """The text tool's dashed box from the press to ``end``."""
+        drawing = self._drawing
+        box = QRectF(drawing["start"], end).normalized()
+        drawing["shape"] = box if box.width() >= self.MIN_TEXT_WIDTH else None
+        if drawing["item"] is None:
+            item = QGraphicsRectItem(box, self._items[drawing["index"]])
+            pen = QPen(QColor(30, 120, 255), 0, Qt.PenStyle.DashLine)
+            item.setPen(pen)
+            drawing["item"] = item
+        else:
+            drawing["item"].setRect(box)
+        self.resizing.emit(box.width(), box.height())
 
     def cancel_drawing(self) -> None:
         self._finish_drawing(apply=False)
@@ -934,6 +967,20 @@ class PageView(QGraphicsView):
         self._text_overlay = overlay
         for item in self._selection_items:
             item.setVisible(False)
+        self.ensureVisible(overlay.mapRectToScene(overlay.childrenBoundingRect()), 40, 40)
+        overlay.focus()
+        return overlay
+
+    def start_new_text(self, index: int, at, width: float | None, fmt) -> NewTextOverlay:
+        """An empty editor for new text on page ``index``, its top-left at ``at``
+        (displayed points), wrapping at ``width`` points if given."""
+        self.finish_text_edit()
+        self._set_hover(None)
+        overlay = NewTextOverlay(tuple(at), width, fmt, self._items[index],
+                                 self._families(index))
+        overlay.show_info = self.show_edit_info
+        overlay.editor.format_actions = self.format_actions
+        self._text_overlay = overlay
         self.ensureVisible(overlay.mapRectToScene(overlay.childrenBoundingRect()), 40, 40)
         overlay.focus()
         return overlay
