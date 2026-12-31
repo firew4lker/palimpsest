@@ -308,3 +308,54 @@ def test_broken_saved_styles_fall_back_to_the_defaults(raw):
     from palimpsest.ui.main_window import DEFAULT_TEXT_FORMAT, text_style_from_json
     fmt, align = text_style_from_json(raw)
     assert fmt == DEFAULT_TEXT_FORMAT and align.value == "left"
+
+
+# ------------------------------------------------------ step 4: pasting text
+
+def set_clipboard_text(qapp, text):
+    from PySide6.QtWidgets import QApplication
+    QApplication.clipboard().setText(text)
+    qapp.processEvents()
+
+
+def test_plain_text_on_the_clipboard_pastes_as_new_text(open_win, qapp):
+    win = open_win()
+    set_clipboard_text(qapp, "From another app\nsecond line")
+    assert win.paste_action.isEnabled()
+    win.paste_action.trigger()
+    settle(qapp)
+    pasted = win.page_view.selection
+    assert [o.text for o in pasted] == ["From another app", "second line"]
+    assert win.session.undo_label == "Paste text"
+    centre = win.page_view.visible_centre(0)
+    box = pasted[0].display_bbox
+    assert box[0] < centre[0] < box[2]                  # in the middle of the view
+    assert not win.errors
+
+
+def test_pasted_text_takes_the_last_used_style(open_win, qapp):
+    win = open_win()
+    win._text_format = Format(family="Courier", size=10.0, color=0x00AA00)
+    set_clipboard_text(qapp, "Styled paste")
+    win.paste(at=(200, 600))
+    [obj] = win.page_view.selection
+    assert obj.font_size == pytest.approx(10) and obj.color == 0x00AA00
+    assert (obj.display_bbox[0] + obj.display_bbox[2]) / 2 == pytest.approx(200, abs=1)
+
+
+def test_copied_objects_still_paste_as_objects(open_win, qapp):
+    win = open_win()
+    line = O.text_objects(win.session, 0)[0]
+    win.page_view.set_selection([line])
+    win.copy_selection()
+    qapp.processEvents()
+    win.paste_action.trigger()
+    settle(qapp)
+    assert win.session.undo_label == "Paste"
+
+
+def test_whitespace_on_the_clipboard_is_nothing_to_paste(open_win, qapp):
+    win = open_win()
+    set_clipboard_text(qapp, "   ")
+    assert not win.paste()
+    assert not win.session.can_undo and not win.errors

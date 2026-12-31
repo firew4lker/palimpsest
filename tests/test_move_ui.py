@@ -251,7 +251,7 @@ def test_paste_an_image_from_another_application(open_win):
 def test_paste_with_nothing_usable(open_win):
     win = open_win("plain_text")
     mime = QMimeData()
-    mime.setText("just text")
+    mime.setData("application/x-something-else", b"not for us")   # (text pastes: G13)
     QApplication.clipboard().setMimeData(mime)
     assert not win.paste_action.isEnabled()
     assert not win.paste()

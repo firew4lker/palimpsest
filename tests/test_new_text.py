@@ -214,3 +214,46 @@ def test_bad_input(session, monkeypatch):
     with pytest.raises(TextEditError, match="No installed font"):
         N.insert_text(session, 0, (72, 500), "Ω")
     assert not session.can_undo
+
+
+# ------------------------------------------------------------ pasting text
+
+def test_paste_text_centres_it_on_a_point(session):
+    objs = N.paste_text(session, 0, "Pasted line", centre=(300, 400))
+    assert [o.text for o in objs] == ["Pasted line"]
+    box = objs[0].display_bbox
+    assert (box[0] + box[2]) / 2 == pytest.approx(300, abs=1)
+    assert (box[1] + box[3]) / 2 == pytest.approx(400, abs=3)
+    assert session.undo_label == "Paste text"
+
+
+def test_paste_text_defaults_to_the_page_centre_and_stays_inside(blank):
+    w, h = blank.page_size(1)                      # rotated: displayed size
+    box = N.paste_text(blank, 1, "Centred")[0].display_bbox
+    assert (box[0] + box[2]) / 2 == pytest.approx(w / 2, abs=1)
+    box = N.paste_text(blank, 1, "Near the corner", centre=(w - 2, h - 2))[0].display_bbox
+    assert box[2] <= w + 0.5 and box[3] <= h + 0.5
+
+
+def test_long_pasted_lines_wrap_inside_the_page(session):
+    w, _h = session.page_size(0)
+    text = " ".join(["word"] * 200)
+    objs = N.paste_text(session, 0, text)
+    assert len(objs) > 1
+    assert max(o.display_bbox[2] for o in objs) - min(o.display_bbox[0] for o in objs) \
+        <= N.PASTE_FIT * w + 0.5
+    assert " ".join(o.text for o in objs) == text
+
+
+def test_paste_text_in_a_format(session):
+    fmt = Format(family="Times", bold=True, size=16, color=0x2255AA)
+    obj = N.paste_text(session, 0, "Bold Times", fmt)[0]
+    found = on_line(session, obj)
+    assert found["B"][2] == "Times-Bold" and found["B"][3] == pytest.approx(16)
+
+
+@pytest.mark.parametrize("text", ["   \n\t", "x" * (N.MAX_PASTE + 1)])
+def test_paste_text_refuses_empty_and_huge_text(session, text):
+    with pytest.raises(TextEditError):
+        N.paste_text(session, 0, text)
+    assert not session.can_undo

@@ -51,6 +51,9 @@ from palimpsest.core.text_edit import Line, Style, TextEditError
 DEFAULT_FORMAT = Format(family="Helvetica", size=12.0)
 LINE_PITCH = 1.2           # baseline to baseline, in sizes of the line's largest text
 FIND_TOLERANCE = 0.6       # points: finding the written lines again
+PASTE_FIT = 0.8            # pasted text wider than this much of the page wraps there
+MAX_PASTE = 20_000         # characters: more is refused (pasting is not importing)
+PASTE_LINE = 1.4           # sizes: the height of one line, room for any font
 
 
 @dataclass
@@ -97,8 +100,8 @@ def plan_text(session: DocumentSession, index: int, text: str,
 
 def insert_text(session: DocumentSession, index: int, at: tuple[float, float], text: str,
                 formats: Sequence[Format] | None = None, *, width: float | None = None,
-                align: Align = Align.LEFT) -> list[PageObject]:
-    """Add ``text`` on top of page ``index`` as one undo step, "Add text".
+                align: Align = Align.LEFT, label: str = "Add text") -> list[PageObject]:
+    """Add ``text`` on top of page ``index`` as one undo step, ``label``.
 
     ``at``: the top-left corner of the text, in displayed page coordinates.
     ``formats``: one per character of ``text`` (default: Helvetica 12 pt, black).
@@ -110,7 +113,7 @@ def insert_text(session: DocumentSession, index: int, at: tuple[float, float], t
     if layout is None:
         return []
     try:
-        with session.edit("Add text") as doc:
+        with session.edit(label) as doc:
             page = doc[index]
             resolved = _resolve(layout.line, layout.fallbacks, layout.plan.substitutes)
             xref = _write_form(doc, page, layout, resolved)
@@ -167,6 +170,41 @@ def _drop_ascent(session: DocumentSession, doc: pymupdf.Document, index: int, xr
     move = to_page * pymupdf.Matrix(1, 0, 0, 1, d.x, d.y) * ~to_page
     doc.xref_set_key(xref, "Matrix", "[" + " ".join(P._n(v) for v in move) + "]")
     layout.line.origin = layout.line.origin + d
+
+
+def paste_text(session: DocumentSession, index: int, text: str,
+               fmt: Format = DEFAULT_FORMAT, *, align: Align = Align.LEFT,
+               centre: tuple[float, float] | None = None) -> list[PageObject]:
+    """Paste plain text from another application as new text, one undo step "Paste
+    text": all in ``fmt``, centred on ``centre`` (displayed points; default: the page's
+    centre) and moved into the page. Lines wider than PASTE_FIT of the page wrap at
+    that width. Raises TextEditError (nothing visible, too long, no font)."""
+    if len(text) > MAX_PASTE:
+        raise TextEditError(f"The text on the clipboard is too long to paste "
+                            f"({len(text):,} characters; at most {MAX_PASTE:,}).")
+    formats = [fmt] * len(text)
+    page_w, page_h = session.page_size(index)
+    plan = plan_text(session, index, text, formats, align=align)
+    if not plan.lines:
+        raise TextEditError("There is no text on the clipboard to paste.")
+    width = None
+    if plan.width > PASTE_FIT * page_w:
+        width = PASTE_FIT * page_w
+        plan = plan_text(session, index, text, formats, width=width, align=align)
+    box_w = width if width is not None else plan.width
+    # First line's top to the last line's bottom: fonts reach up to about 1.1 sizes
+    # above their baseline and 0.3 below.
+    box_h = plan.height + PASTE_LINE * fmt.size
+    cx, cy = centre if centre is not None else (page_w / 2, page_h / 2)
+    x = _inside(cx - box_w / 2, box_w, page_w)
+    y = _inside(cy - box_h / 2, box_h, page_h)
+    return insert_text(session, index, (x, y), text, formats, width=width, align=align,
+                       label="Paste text")
+
+
+def _inside(start: float, size: float, limit: float) -> float:
+    """``start`` moved so that [start, start + size] lies in [0, limit] if it fits."""
+    return max(0.0, min(start, limit - size))
 
 
 # ===================================================================== layout

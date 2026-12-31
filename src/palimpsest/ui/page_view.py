@@ -1028,6 +1028,18 @@ class PageView(QGraphicsView):
             item = item.parentItem()
         return False
 
+    def visible_centre(self, index: int) -> tuple[float, float] | None:
+        """The middle of what the view shows of page ``index`` (displayed points);
+        None if none of it is shown."""
+        item = self._items[index]
+        page = item.boundingRect()
+        shown = item.mapRectFromScene(self.mapToScene(self.viewport().rect()).boundingRect())
+        part = shown & page
+        if part.isEmpty():
+            return None
+        centre = part.center()
+        return centre.x(), centre.y()
+
     def unrotated_point(self, index: int, local: QPointF) -> pymupdf.Point:
         page = self._session.doc[index]
         return pymupdf.Point(local.x(), local.y()) * page.derotation_matrix

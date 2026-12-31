@@ -1076,9 +1076,13 @@ Steps, in order (each usable on its own):
    (`text_style`, JSON, like `shape_style`; broken values fall back to Helvetica 12 pt
    black, left); cancelled or empty text changes nothing.
    Tests: 12 more in `tests/test_new_text_ui.py`.
-4. **Paste plain text:** text on the clipboard from another application (no fragment, no
-   image) is pasted as new text at the default style, centred on the clicked point or at
-   the view's centre. (Optional.)
+4. ✔ **Paste plain text:** text on the clipboard from another application (no fragment, no
+   image) is pasted as new text in the last-used style and alignment, centred on the
+   right-clicked point or on the middle of what the view shows of the page, and moved
+   into the page (`new_text.paste_text`, undo step "Paste text"). Lines wider than 80%
+   of the page wrap at that width. Whitespace only is nothing to paste; more than
+   20,000 characters is refused.
+   Tests: 6 more in `tests/test_new_text.py`, 4 in `tests/test_new_text_ui.py`.
 5. **Self-test and docs:** a self-test step "add text" (a line with ΑΒΓ ✓, saved and read
    back); the user guide, the README feature list and shortcuts.
 

@@ -1554,7 +1554,7 @@ class MainWindow(QMainWindow):
         self._update_paste_action()
 
     def _clipboard_content(self):
-        """("fragment", Fragment) / ("image", png bytes) / None."""
+        """("fragment", Fragment) / ("image", png bytes) / ("text", str) / None."""
         mime = QApplication.clipboard().mimeData()
         if mime is None:
             return None
@@ -1574,6 +1574,8 @@ class MainWindow(QMainWindow):
                 buffer.open(QIODevice.OpenModeFlag.WriteOnly)
                 image.save(buffer, "PNG")
                 return "image", bytes(buffer.data().data())
+        if mime.hasText() and mime.text().strip():
+            return "text", mime.text()
         return None
 
     def paste(self, at=None) -> bool:
@@ -1583,14 +1585,16 @@ class MainWindow(QMainWindow):
             return False
         content = self._clipboard_content()
         if content is None:
-            self.statusBar().showMessage("Nothing to paste: copy objects or an image "
-                                         "first", 4000)
+            self.statusBar().showMessage("Nothing to paste: copy objects, an image or "
+                                         "text first", 4000)
             return False
         index = self.page_view.current_page
         point = self.page_view.context_point
         if at is None and point is not None:
             index, at = point[0], (point[1].x(), point[1].y())
         kind, value = content
+        if kind == "text":
+            return self._paste_text(index, value, at)
         try:
             if kind == "fragment":
                 offset = placement.paste_offset(self._session, index, value, at)
@@ -1605,10 +1609,32 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(self._session.undo_label, 3000)
         return True
 
+    def _paste_text(self, index: int, text: str, at=None) -> bool:
+        """Plain text from another application: new text in the last-used style,
+        centred on ``at`` or on the middle of what the view shows of the page."""
+        if at is None:
+            at = self.page_view.visible_centre(index)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            pasted = new_text.paste_text(self._session, index, text, self._text_format,
+                                         align=self._text_align, centre=at)
+        except text_edit.TextEditError as exc:
+            QApplication.restoreOverrideCursor()
+            self._show_error("Can't paste", str(exc))
+            return False
+        except BaseException:
+            QApplication.restoreOverrideCursor()
+            raise
+        QApplication.restoreOverrideCursor()
+        self._after_edit(None)
+        self.page_view.set_selection(pasted)
+        self.statusBar().showMessage(self._session.undo_label, 3000)
+        return True
+
     def _update_paste_action(self) -> None:
         mime = QApplication.clipboard().mimeData()
         can = bool(mime is not None and (mime.hasFormat(placement.MIME_TYPE)
-                                         or mime.hasImage()))
+                                         or mime.hasImage() or mime.hasText()))
         self.paste_action.setEnabled(self._session is not None and can
                                      and self._editing is None)
 
