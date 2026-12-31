@@ -1106,7 +1106,7 @@ and read back with MuPDF; copy and paste of placed-form text was covered before
 ### After Phase 10 — Publishing ✔ done
 - Public repository on GitHub with the AGPL-3.0 `LICENSE`, a README with the name's
   story and screenshots (`docs/screenshots/make_screenshots.py`), and the CI workflow
-  above. Releases v0.1.0 to v0.1.8 (v0.1.6 to v0.1.8 are kept):
+  above. Releases v0.1.0 to v0.1.9 (v0.1.6 to v0.1.9 are kept):
   - 0.1.1: PNG `.DirIcon`; workflow actions on Node.js 24.
   - 0.1.2: the AppImage finds installed fonts on newer systems (library path restored for
     child processes); self-test step "installed fonts".
@@ -1119,6 +1119,9 @@ and read back with MuPDF; copy and paste of placed-form text was covered before
     PyMuPDF (on Windows the other order crashed).
   - 0.1.8: Windows: the port (installed fonts, saving over the open file, desktop
     fixes), and the single `.exe` in the release next to the AppImage.
+  - 0.1.9: adding text (G13, Phase 11): the Text tool (a line or a wrapping box, with
+    the format bar, alignment and the last style remembered), plain text pasted from
+    other applications, a self-test check "add text".
 - Arch Linux PKGBUILDs `palimpsest-git` and `palimpsest-bin`, and the FreeType 2.15.0
   rotated-text bug tracked down (reproduced with a 1-line page; correct with FreeType
   2.14.3 preloaded; only angles near the diagonals fail).
