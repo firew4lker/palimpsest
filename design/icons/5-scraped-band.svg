@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- A page with one band scraped clean: old marks show faintly, new text is written in. -->
+  <path d="M56 20 H166 L210 64 V224 a12 12 0 0 1 -12 12 H56 a12 12 0 0 1 -12 -12 V32 a12 12 0 0 1 12 -12 Z"
+        fill="#f4efe4" stroke="#55606e" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M166 20 V52 a12 12 0 0 0 12 12 H210" fill="#dcd4c3" stroke="#55606e" stroke-width="6"
+        stroke-linejoin="round"/>
+  <g fill="#8a94a3">
+    <rect x="66" y="82" width="118" height="10" rx="5"/>
+    <rect x="66" y="104" width="96" height="10" rx="5"/>
+    <rect x="66" y="196" width="110" height="10" rx="5"/>
+  </g>
+  <!-- the scraped band -->
+  <rect x="47" y="128" width="160" height="50" fill="#ffffff"/>
+  <g fill="none" stroke="#cbb68c" stroke-width="5" stroke-linecap="round" opacity="0.7">
+    <path d="M66 142 l8 12 l8 -12 M92 140 v16 M104 142 q10 -6 14 4 q-4 10 -14 6 M132 142 l10 14 M142 142 l-10 14 M156 140 v16 h12"/>
+  </g>
+  <rect x="66" y="160" width="74" height="10" rx="5" fill="#1d2633"/>
+  <rect x="146" y="154" width="6" height="22" rx="3" fill="#1f6fcc"/>
+  <path d="M47 128 H207 M47 178 H207" stroke="#55606e" stroke-width="2" stroke-dasharray="4 4" opacity="0.5"/>
+</svg>

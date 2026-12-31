@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- A page with a quill rewriting a line; the erased words remain as a ghost. -->
+  <rect x="40" y="24" width="160" height="208" rx="14" fill="#fdfaf2" stroke="#4a3f35" stroke-width="6"/>
+  <g fill="#9aa2ad">
+    <rect x="60" y="56" width="112" height="10" rx="5"/>
+    <rect x="60" y="82" width="90" height="10" rx="5"/>
+    <rect x="60" y="160" width="108" height="10" rx="5"/>
+    <rect x="60" y="186" width="74" height="10" rx="5"/>
+  </g>
+  <!-- ghost of the old line -->
+  <rect x="60" y="108" width="116" height="10" rx="5" fill="none" stroke="#c7b38f"
+        stroke-width="3" stroke-dasharray="6 5"/>
+  <!-- new line, freshly written -->
+  <rect x="60" y="130" width="78" height="11" rx="5.5" fill="#22303f"/>
+  <!-- quill -->
+  <g transform="rotate(38 170 120)">
+    <path d="M166 34 C196 60 200 120 172 176 L166 190 L160 176 C132 120 136 60 166 34 Z"
+          fill="#d9534f" stroke="#7d2422" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M166 50 V182" stroke="#7d2422" stroke-width="4" stroke-linecap="round"/>
+    <path d="M166 70 l-14 -10 M166 92 l-18 -12 M166 114 l-18 -12 M166 70 l14 -10 M166 92 l18 -12 M166 114 l18 -12"
+          stroke="#7d2422" stroke-width="3" stroke-linecap="round" opacity="0.7"/>
+    <path d="M160 176 L166 206 L172 176 Z" fill="#2b2b2b"/>
+  </g>
+</svg>

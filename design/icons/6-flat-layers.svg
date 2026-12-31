@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- Flat, modern: a round badge; a page whose lines are part old (gold) and part new (white). -->
+  <circle cx="128" cy="128" r="112" fill="#7b3f61"/>
+  <path d="M80 50 H150 L184 84 V194 a10 10 0 0 1 -10 10 H80 a10 10 0 0 1 -10 -10 V60 a10 10 0 0 1 10 -10 Z"
+        fill="#fbf6ee"/>
+  <path d="M150 50 V76 a8 8 0 0 0 8 8 H184 Z" fill="#e3cfa8"/>
+  <g fill="#d8b46a">
+    <rect x="88" y="98" width="78" height="10" rx="5"/>
+    <rect x="88" y="120" width="62" height="10" rx="5"/>
+  </g>
+  <g fill="#3a2a35">
+    <rect x="88" y="146" width="70" height="10" rx="5"/>
+    <rect x="88" y="168" width="48" height="10" rx="5"/>
+  </g>
+  <rect x="140" y="164" width="6" height="18" rx="3" fill="#7b3f61"/>
+</svg>

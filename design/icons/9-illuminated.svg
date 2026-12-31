@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- An illuminated initial: a red and gold P on parchment, the quill laid behind the
+       page as if just put down. -->
+  <defs>
+    <linearGradient id="parch" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#fbf3df"/>
+      <stop offset="1" stop-color="#ead7ac"/>
+    </linearGradient>
+  </defs>
+  <!-- quill behind the page -->
+  <g transform="translate(236 4) rotate(38) scale(1.1)">
+    <path d="M0 0 C30 26 34 86 6 142 L0 156 L-6 142 C-34 86 -30 26 0 0 Z"
+          fill="#d9534f" stroke="#7d2422" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M0 16 V148" stroke="#7d2422" stroke-width="4" stroke-linecap="round"/>
+    <path d="M0 40 l-16 -12 M0 64 l-20 -14 M0 88 l-18 -13 M0 40 l16 -12 M0 64 l20 -14 M0 88 l18 -13"
+          stroke="#7d2422" stroke-width="3" stroke-linecap="round" opacity="0.7"/>
+  </g>
+  <rect x="30" y="30" width="176" height="206" rx="14" fill="url(#parch)" stroke="#7a5a32"
+        stroke-width="6"/>
+  <!-- illuminated initial: gold frame, red P -->
+  <rect x="48" y="48" width="84" height="84" rx="10" fill="#f3d27a" stroke="#a8791f"
+        stroke-width="4"/>
+  <path d="M60 60 h14 M60 60 v14 M120 120 h-14 M120 120 v-14" stroke="#a8791f" stroke-width="4"
+        stroke-linecap="round"/>
+  <path d="M92 210 V58 H148 a48 48 0 0 1 0 96 H120 V210 Z M120 84 V128 H146 a22 22 0 0 0 0 -44 Z"
+        fill="#b3262b" fill-rule="evenodd"
+        transform="translate(66 56) scale(0.45) translate(-92 -58)"/>
+  <!-- text -->
+  <g fill="#3a3026">
+    <rect x="142" y="56" width="48" height="9" rx="4.5"/>
+    <rect x="142" y="78" width="40" height="9" rx="4.5"/>
+    <rect x="142" y="100" width="48" height="9" rx="4.5"/>
+    <rect x="48" y="146" width="142" height="9" rx="4.5"/>
+    <rect x="48" y="168" width="128" height="9" rx="4.5"/>
+    <rect x="48" y="190" width="142" height="9" rx="4.5"/>
+    <rect x="48" y="212" width="70" height="9" rx="4.5"/>
+  </g>
+  <rect x="122" y="206" width="5" height="20" rx="2.5" fill="#1f6fcc"/>
+</svg>

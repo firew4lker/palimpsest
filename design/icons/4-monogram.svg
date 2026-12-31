@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- A "P" monogram on an ink-blue tile, with the faded earlier P beneath it. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2f4d78"/>
+      <stop offset="1" stop-color="#1c3050"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="224" height="224" rx="48" fill="url(#tile)"/>
+  <!-- the older P, faint and shifted -->
+  <path d="M80 206 V60 H138 a46 46 0 0 1 0 92 H106 V206 Z M106 84 V128 H136 a22 22 0 0 0 0 -44 Z"
+        fill="#e9d6a8" opacity="0.28" fill-rule="evenodd" transform="translate(-14 -10) rotate(-6 128 128)"/>
+  <!-- the new P -->
+  <path d="M92 210 V58 H148 a48 48 0 0 1 0 96 H120 V210 Z M120 84 V128 H146 a22 22 0 0 0 0 -44 Z"
+        fill="#fbf3df" fill-rule="evenodd"/>
+  <!-- cursor -->
+  <rect x="190" y="150" width="9" height="60" rx="4.5" fill="#6fb2ff"/>
+</svg>

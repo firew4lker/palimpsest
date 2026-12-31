@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- Palimpsest: a parchment page; faint old writing shows under the new lines. -->
+  <defs>
+    <linearGradient id="parch" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#fbf3df"/>
+      <stop offset="1" stop-color="#ecdcb6"/>
+    </linearGradient>
+  </defs>
+  <path d="M60 18 H170 L214 62 V226 a12 12 0 0 1 -12 12 H60 a12 12 0 0 1 -12 -12 V30 a12 12 0 0 1 12 -12 Z"
+        fill="url(#parch)" stroke="#7a5a32" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M170 18 V50 a12 12 0 0 0 12 12 H214" fill="#dcc697" stroke="#7a5a32" stroke-width="6"
+        stroke-linejoin="round"/>
+  <!-- old writing: faded, wavy, slightly rotated -->
+  <g fill="none" stroke="#b9925a" stroke-width="7" stroke-linecap="round" opacity="0.55"
+     transform="rotate(-6 130 140)">
+    <path d="M70 92 q10 -8 20 0 t20 0 t20 0 t20 0 t20 0"/>
+    <path d="M70 124 q10 -8 20 0 t20 0 t20 0 t20 0 t20 0 t20 0"/>
+    <path d="M70 156 q10 -8 20 0 t20 0 t20 0 t20 0"/>
+    <path d="M70 188 q10 -8 20 0 t20 0 t20 0 t20 0 t20 0"/>
+  </g>
+  <!-- new writing: crisp ink lines -->
+  <g fill="#2b3442">
+    <rect x="72" y="104" width="118" height="10" rx="5"/>
+    <rect x="72" y="136" width="84" height="10" rx="5"/>
+    <rect x="72" y="168" width="104" height="10" rx="5"/>
+    <rect x="72" y="200" width="60" height="10" rx="5"/>
+  </g>
+  <!-- text cursor -->
+  <rect x="163" y="128" width="6" height="26" rx="3" fill="#1f6fcc"/>
+</svg>
