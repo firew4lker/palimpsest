@@ -2,7 +2,7 @@
 
 [![Build](https://github.com/firew4lker/palimpsest/actions/workflows/build.yml/badge.svg)](https://github.com/firew4lker/palimpsest/actions/workflows/build.yml)
 
-A focused, open-source PDF editor for Linux: edit and format existing text in place,
+A focused, open-source PDF editor for Linux and Windows: edit and format existing text in place,
 insert images and draw shapes, delete images and pages, and remove watermarks. Built
 with Python, PySide6 (Qt 6) and PyMuPDF.
 
@@ -110,6 +110,30 @@ shapes. `palimpsest-git` shows it on screen until Arch's `freetype2` has the fix
 (upstream commit 05f343a). Saved files are not affected, and `palimpsest-bin` and the
 AppImage, which have their own FreeType, draw the text correctly.
 
+### Windows
+
+From source, with Python 3.12 or newer installed, in PowerShell in the project folder:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python -m pip install -e .
+.venv\Scripts\palimpsest.exe
+```
+
+`palimpsest.exe` opens no console window, so you can make a shortcut to it, or pass it a
+PDF to open. To build an app that runs on PCs without Python:
+
+```powershell
+.venv\Scripts\python -m pip install -e ".[package]"
+powershell -ExecutionPolicy Bypass -File packaging\build_windows.ps1
+```
+
+This writes `dist\Palimpsest-<version>-x86_64.exe`, a single file to copy anywhere, and
+the folder `dist\Palimpsest`, which starts faster but must be kept together.
+
+Run the tests with `pip install -e ".[dev]"` and `python -m pytest`. The
+sections below are for Linux.
+
 ## Setup (from source)
 
 ```bash
@@ -156,7 +180,8 @@ for wider compatibility). Check a build with:
 ## Troubleshooting
 
 Unexpected errors are shown in a dialog with a report to copy, and logged to
-`~/.local/state/palimpsest/Palimpsest/palimpsest.log` (Help ▸ Open Log Folder).
+`~/.local/state/palimpsest/Palimpsest/palimpsest.log`, on Windows
+`%LOCALAPPDATA%\palimpsest\Palimpsest\State\palimpsest.log` (Help ▸ Open Log Folder).
 
 ## License
 

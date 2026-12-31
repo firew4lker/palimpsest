@@ -24,9 +24,8 @@
 
     The results go into results-<date-time>\ and results-<date-time>.zip, ready to send.
 
-    Expected on Windows: Palimpsest finds installed fonts with fontconfig (fc-match,
-    fc-list), which Windows doesn't have. So the self-test's "installed fonts" and
-    "fallback font" steps, and tests that need installed fonts, are expected to fail.
+    Everything is expected to pass (a few tests that only make sense on Linux are
+    skipped). Installed fonts are found without fontconfig (see core/windows_fonts.py).
 
 .PARAMETER Folder
     Where to put everything. Default: %USERPROFILE%\palimpsest-test

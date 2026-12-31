@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "palimpsest"
 version = "0.1.7"
-description = "A focused PDF editor for Linux: in-place text editing, image/page/watermark removal."
+description = "A focused PDF editor for Linux and Windows: in-place text editing, image/page/watermark removal."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "AGPL-3.0-or-later"

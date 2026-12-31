@@ -120,6 +120,18 @@ python -m venv .venv --system-site-packages
 `--system-site-packages` lets the venv use libraries your distribution already provides
 (PySide6, pikepdf and fontTools on Arch, for example); pip installs only what's missing.
 
+### Windows
+
+With Python 3.12 or newer, in PowerShell in the project folder:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python -m pip install -e .
+.venv\Scripts\palimpsest.exe
+```
+
+fontconfig isn't needed: Palimpsest finds the fonts installed in Windows itself.
+
 ### Building the AppImage
 
 ```bash
@@ -153,6 +165,7 @@ Optional:
   edited text contains a character the document's font doesn't have, Palimpsest uses
   fontconfig to find the closest installed font. Without it, only the document's own
   fonts and the 14 standard PDF fonts (Helvetica, Times, Courier…) are available.
+  (Not needed on Windows.)
 
 The AppImage bundles Python, Qt and all the libraries above. From the system it needs
 glibc, the fontconfig, FreeType and expat libraries (part of every desktop; it uses the
@@ -164,7 +177,7 @@ fontconfig's `fc-match` and `fc-list` tools and installed fonts.
 | Dependency | What it's used for |
 |---|---|
 | pytest 8 or newer | the test suite (`.venv/bin/python -m pytest`) |
-| qpdf | tests check saved files with `qpdf --check` |
+| qpdf | tests check saved files with `qpdf --check` (without it, with pikepdf) |
 | LibreOffice (optional) | one paragraph test converts a document with it; skipped if missing |
 
 ### To build the AppImage
@@ -504,7 +517,8 @@ Edit ▸ Preferences (Ctrl+,):
 | Saving | Keep the previous version as "name.pdf.bak" | on |
 | | Compress and remove duplicate objects | on |
 
-Settings are stored in `~/.config/palimpsest/Palimpsest.conf`.
+Settings are stored in `~/.config/palimpsest/Palimpsest.conf` (on Windows, in the
+registry under `HKEY_CURRENT_USER\Software\palimpsest`).
 
 ## Keyboard shortcuts
 
@@ -586,7 +600,8 @@ line per step and ends with `self-test passed` (exit code 0) or the step that fa
 - **Something went wrong:** unexpected errors are shown in a dialog that says the document
   is still open, with **Show Details**, **Copy Report** (paste it into a bug report) and
   **Open Log Folder**.
-- **Log files** are in `~/.local/state/palimpsest/Palimpsest/` (Help ▸ Open Log Folder).
+- **Log files** are in `~/.local/state/palimpsest/Palimpsest/`, on Windows in
+  `%LOCALAPPDATA%\palimpsest\Palimpsest\State\` (Help ▸ Open Log Folder).
   `palimpsest.log` records each start with the versions of all libraries, and any errors.
   If Palimpsest crashed hard, `crash.log` is shown once on the next start.
 - **Help ▸ About** lists the versions of Python, Qt, PyMuPDF, pikepdf and fontTools.
