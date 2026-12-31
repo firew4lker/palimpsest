@@ -14,6 +14,7 @@ from __future__ import annotations
 import itertools
 import os
 import shutil
+import sys
 import tempfile
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -71,7 +72,15 @@ def open_pdf(path: str | Path, password: str | None = None) -> pymupdf.Document:
     """Open and authenticate a PDF, raising DocumentError/PasswordRequired."""
     path = Path(path)
     try:
-        doc = pymupdf.open(path)
+        if sys.platform == "win32" and path.is_file():
+            # MuPDF keeps the file it reads open, and Windows doesn't let an open file
+            # be replaced: saving (here or in another program) would fail. Read it all.
+            doc = pymupdf.open(stream=path.read_bytes(),
+                               filetype=path.suffix.lstrip(".") or "pdf")
+        else:
+            doc = pymupdf.open(path)
+    except OSError as exc:
+        raise DocumentError(f"Cannot read {path.name}: {exc.strerror}") from exc
     except PDF_ERRORS as exc:  # pymupdf.FileNotFoundError, FileDataError, ...
         raise DocumentError(str(exc)) from exc
     if not doc.is_pdf:
@@ -277,7 +286,9 @@ class DocumentSession:
             self._doc.save(tmp, garbage=3 if compact else 1, deflate=compact,
                            encryption=pymupdf.PDF_ENCRYPT_KEEP)
             if target.exists():
-                os.chmod(tmp, target.stat().st_mode & 0o7777)
+                # (Windows has only a read-only flag; a read-only file isn't replaced.)
+                if sys.platform != "win32":
+                    os.chmod(tmp, target.stat().st_mode & 0o7777)
                 if backup:
                     shutil.copy2(target, backup_path(target))
             else:
