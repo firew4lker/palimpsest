@@ -1,6 +1,6 @@
 pkgbase = palimpsest-git
-	pkgdesc = A focused PDF editor: edit text in place in the document's own fonts, insert images, draw shapes, remove watermarks
-	pkgver = 0.1.1.r0.ga3fe833
+	pkgdesc = A focused PDF editor: edit text in place in the document's own fonts, add text, insert images, draw shapes, remove watermarks
+	pkgver = 0.2.0.r3.gdb95bac
 	pkgrel = 1
 	url = https://github.com/firew4lker/palimpsest
 	arch = any
@@ -22,6 +22,7 @@ pkgbase = palimpsest-git
 	depends = python-fonttools
 	provides = palimpsest
 	conflicts = palimpsest
+	conflicts = palimpsest-bin
 	source = palimpsest::git+https://github.com/firew4lker/palimpsest.git
 	sha256sums = SKIP
 
