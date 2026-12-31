@@ -625,6 +625,12 @@ AppImage runs on that and newer distributions):
   Arch and Fedora, with only a desktop's basic libraries installed. There the bundled
   libraries are older than the system's, which Ubuntu 22.04 can't show; this job fails
   v0.1.1 (no fonts found) and v0.1.4 (no start), checked locally with podman.
+- **Windows** (`windows`, on `windows-latest` with Python 3.14 and qpdf, 30-minute
+  limit): the self-test, the test suite (pytest's `faulthandler_timeout`: a test over
+  2 minutes prints every thread's stack), the app built with `build_windows.ps1`, the
+  built `.exe`'s self-test (by its exit code: a windowed exe prints nothing) and a
+  20-second start; the `.exe` is uploaded as the `Palimpsest-Windows` artifact. A failure
+  fails the run, but releases don't wait for it.
 - On a tag `v*`: the same, then a GitHub release with the AppImage and generated notes,
   only if every job passed.
 - **Making a release:** set the version in `pyproject.toml`, `palimpsest/__init__.py`,
@@ -1046,9 +1052,9 @@ as six commits on the `windows` branch, tested in the VM and merged.
   Linux: 523 pass, 10 skipped (the Windows tests); Arch's system Python 521 pass (2
   deselected); an AppImage built from it bundles the same libraries and passes its
   self-test.
-- **Open:** a Windows CI job (tests and the `.exe` build), the `.exe` attached to
-  releases, Windows 11 and a PC that never had Python untested; files locked by other
-  programs (e.g. Acrobat) still can't be saved over.
+- CI: the `windows` job (§4.8) runs the tests and builds the `.exe`.
+- **Open:** the `.exe` attached to releases, Windows 11 and a PC that never had Python
+  untested; files locked by other programs (e.g. Acrobat) still can't be saved over.
 
 ## 6. Testing strategy
 - **Unit tests** on `core/` against generated fixtures, with no GUI.

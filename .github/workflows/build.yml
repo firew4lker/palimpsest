@@ -34,6 +34,68 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python -m pytest -q
 
+  windows:
+    # Tests and the standalone app on Windows. Releases don't wait for it (they are of the
+    # AppImage), but a failure here fails the run. Windows Server, with newer C++ runtimes
+    # than a desktop may have; scripts/test-windows.ps1 does the same in a Windows 10/11 VM.
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
+      QPDF_VERSION: 12.4.4
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: qpdf (used by the tests)
+        run: |
+          $zip = "$env:RUNNER_TEMP\qpdf.zip"
+          Invoke-WebRequest -UseBasicParsing -OutFile $zip `
+            "https://github.com/qpdf/qpdf/releases/download/v$env:QPDF_VERSION/qpdf-$env:QPDF_VERSION-msvc64.zip"
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\qpdf"
+          $exe = Get-ChildItem "$env:RUNNER_TEMP\qpdf" -Recurse -Filter qpdf.exe | Select-Object -First 1
+          $exe.DirectoryName | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - name: Python packages
+        # In .venv, where packaging/build_windows.ps1 expects them.
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python -m pip install --upgrade pip
+          .venv\Scripts\python -m pip install -e ".[dev,package]"
+      - name: Self-test
+        run: |
+          .venv\Scripts\python -m palimpsest --version
+          .venv\Scripts\python -m palimpsest --self-test
+      - name: Tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+        # A test that takes over 2 minutes prints where every thread is (a hang).
+        run: .venv\Scripts\python -m pytest -q -rfEs -o faulthandler_timeout=120
+      - name: Build the app
+        run: ./packaging/build_windows.ps1
+      - name: The built app passes its self-test and starts
+        env:
+          QT_QPA_PLATFORM: offscreen
+        # A windowed exe prints nothing: its exit code tells.
+        run: |
+          $exe = (Get-ChildItem dist -Filter 'Palimpsest-*-x86_64.exe').FullName
+          $test = Start-Process $exe -ArgumentList '--self-test' -Wait -PassThru
+          if ($test.ExitCode -ne 0) { Write-Output "::error::the self-test failed (exit $($test.ExitCode))"; exit 1 }
+          $app = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 20
+          if ($app.HasExited) { Write-Output "::error::the app closed by itself (exit $($app.ExitCode))"; exit 1 }
+          Stop-Process -Id $app.Id -Force
+          "self-test passed; the app was still running after 20 s"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Palimpsest-Windows
+          path: dist/Palimpsest-*-x86_64.exe
+          if-no-files-found: error
+
   appimage:
     name: AppImage
     # Built on an older distribution, so it runs on this one and anything newer.
