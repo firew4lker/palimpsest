@@ -1,9 +1,10 @@
 """``palimpsest --self-test``: check that a build (e.g. the AppImage) works end to end.
 
-Creates a small PDF, then opens it, checks that installed fonts can be found, edits text in the original and in a fallback font,
-formats it, inserts, resizes, fades and reorders an image, draws, restyles and resizes
-shapes, deletes an image and a page, saves, and reads the result back. Prints one line
-per check; returns 0 if all pass. Uses no Qt, so it shows what the PDF/font stack can do on its own.
+Creates a small PDF, then opens it, checks that installed fonts can be found, edits text
+in the original and in a fallback font, formats it, inserts, resizes, fades and reorders
+an image, draws, restyles and resizes shapes, adds new text (with fallback characters),
+deletes an image and a page, saves, and reads the result back. Prints one line per check;
+returns 0 if all pass. Uses no Qt, so it shows what the PDF/font stack can do on its own.
 """
 
 from __future__ import annotations
@@ -115,6 +116,15 @@ def run(folder: Path | None = None, out: Callable[[str], None] = print) -> int:
         s.undo()
         return "arrow, rounded rectangle, restyle, resize"
 
+    def add_text():
+        from palimpsest.core import new_text
+        s = state["s"]
+        added = new_text.insert_text(s, 0, (72, 450), "Added text ΑΒΓ ✓\nsecond line")
+        assert [o.text for o in added] == ["Added text ΑΒΓ ✓", "second line"], added
+        x0, y0, _x1, _y1 = added[0].display_bbox
+        assert abs(x0 - 72) < 0.5 and abs(y0 - 450) < 0.5, added[0].display_bbox
+        return "two lines, Helvetica with fallback"
+
     def delete_image():
         s = state["s"]
         image = objects.image_objects(s, 0)[0]
@@ -132,6 +142,7 @@ def run(folder: Path | None = None, out: Callable[[str], None] = print) -> int:
         with pymupdf.open(saved) as doc:
             assert doc.page_count == 1
             assert "Self test ΑΒΓ ✓" in doc[0].get_text()
+            assert "Added text ΑΒΓ ✓\nsecond line" in doc[0].get_text()
             doc[0].get_pixmap(dpi=72)
         return str(saved)
 
@@ -152,7 +163,7 @@ def run(folder: Path | None = None, out: Callable[[str], None] = print) -> int:
                        ("edit text, same font", edit_same_font),
                        ("edit text, fallback font", edit_fallback),
                        ("format text", format_text), ("image tools", image_tools),
-                       ("shape tools", shape_tools),
+                       ("shape tools", shape_tools), ("add text", add_text),
                        ("delete image", delete_image), ("delete page", delete_page),
                        ("save and reopen", save_and_reopen)]:
         check(name, step)

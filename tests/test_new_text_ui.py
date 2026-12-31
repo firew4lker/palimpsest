@@ -249,7 +249,9 @@ def test_subset_fonts_are_not_offered_first(open_win):
     click(win, 100, 500)
     groups = family_groups(editor(win).bar)
     assert groups[0] == ["Helvetica", "Times", "Courier"]   # no page fonts to offer
-    assert "DejaVu Sans" in groups[1]                  # but installed, it is there
+    from palimpsest.core import fonts
+    if "DejaVu Sans" in fonts.installed_families():    # (not on Windows)
+        assert "DejaVu Sans" in groups[1]              # installed, it is offered there
 
 
 @pytest.mark.parametrize("align", ["center", "right", "justify"])

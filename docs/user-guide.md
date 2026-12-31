@@ -47,17 +47,18 @@ on an existing page, instead of making a new one**.
 8. [Cut, copy and paste](#cut-copy-and-paste)
 9. [Images: insert, resize, opacity, order](#images-insert-resize-opacity-order)
 10. [Drawing shapes](#drawing-shapes)
-11. [Editing text](#editing-text)
-12. [Editing paragraphs](#editing-paragraphs)
-13. [Formatting text](#formatting-text)
-14. [Removing watermarks](#removing-watermarks)
-15. [Undo, saving and encrypted files](#undo-saving-and-encrypted-files)
-16. [Preferences](#preferences)
-17. [Keyboard shortcuts](#keyboard-shortcuts)
-18. [Command line](#command-line)
-19. [Troubleshooting](#troubleshooting)
-20. [Limitations](#limitations)
-21. [License](#license)
+11. [Adding text](#adding-text)
+12. [Editing text](#editing-text)
+13. [Editing paragraphs](#editing-paragraphs)
+14. [Formatting text](#formatting-text)
+15. [Removing watermarks](#removing-watermarks)
+16. [Undo, saving and encrypted files](#undo-saving-and-encrypted-files)
+17. [Preferences](#preferences)
+18. [Keyboard shortcuts](#keyboard-shortcuts)
+19. [Command line](#command-line)
+20. [Troubleshooting](#troubleshooting)
+21. [Limitations](#limitations)
+22. [License](#license)
 
 ## Installing
 
@@ -287,7 +288,8 @@ Edit ▸ Cut (Ctrl+X), Copy (Ctrl+C) and Paste (Ctrl+V), also in the right-click
 - **To other applications:** copying also puts the text and a picture (PNG) of the
   objects on the clipboard, so you can paste into a word processor or an image editor.
 - **From other applications:** paste an image you copied elsewhere (a screenshot, a
-  picture from a browser) and it is added to the page.
+  picture from a browser) and it is added to the page. Paste plain text and it is added
+  as new text (see [Adding text](#adding-text)).
 
 Copy and cut work on objects from one page at a time.
 
@@ -373,6 +375,47 @@ outline keeps its width. A line or arrow has a handle at each end instead (Shift
 15° steps). Clicking selects a shape only on what is drawn: on a line, an outline, or a
 filled area.
 
+## Adding text
+
+Insert ▸ **Text** (**Ctrl+Shift+T**), or the **T** button next to the arrow on the second
+toolbar row, adds new text to the page:
+
+- **Click** where the text should start, for text in lines as you type them;
+- or **drag** a box: the text wraps at its width, and the box grows downwards as you
+  type.
+
+An editor opens there with the [format bar](#formatting-text), in the style you used
+last (Palimpsest remembers it, also after a restart; at first Helvetica 12 pt, black).
+**Enter** starts a new line; **Ctrl+Enter** or a click elsewhere adds the text, and
+**Esc** cancels without adding anything. Above the editor, a label tells you how many
+lines the text will have and which fonts stand in for characters the chosen font
+doesn't have.
+
+The format bar of new text has two extras:
+
+- **Alignment:** left, centre, right or justified (each paragraph's last line stays
+  left-aligned). In a box, lines are aligned within its width; without one, within
+  the longest line.
+- **The font list** has three groups: the fonts of this page that new text can use, then
+  the standard PDF fonts **Helvetica**, **Times** and **Courier**, then your installed
+  fonts. Fonts the document holds only part of (subsets) are not offered from the page,
+  as they lack most letters; pick the installed font of that name instead.
+
+The standard fonts need nothing embedded but cover only Western European letters; for
+Greek, ✓, arrows and the like Palimpsest embeds just those characters from an installed
+font that has them, as when editing.
+
+The new text is selected afterwards and the toolbar goes back to the arrow (Select);
+**double-click** the T button to add several texts in a row. The text is written into
+the page like any other, so every PDF reader shows, prints and finds it, and Palimpsest
+can edit (F2, Shift+F2), format, move, copy and delete it like the rest of the page's
+text.
+
+**Pasting text.** Text copied in another application (with no image) is pasted as new
+text in the style you used last: on the point you right-clicked for **Paste**, otherwise
+in the middle of what you see of the page. Lines too long for the page wrap at 80% of
+its width. Undo calls this **Paste text**.
+
 ## Editing text
 
 Double-click a line of text, or select it and press **F2** (Edit ▸ Edit Text). An editor
@@ -435,8 +478,9 @@ and sits above the editor as you see it, so it never covers the text.
   Italic (**Ctrl+I**), Underline (**Ctrl+U**), Strikethrough and Text Colour. With
   nothing selected, the change applies to what you type next. Clicking the bar doesn't
   end the edit; the cursor stays in the text, so you can keep typing.
-- Pick a font from the list (the fonts of this page come first, then the installed ones)
-  or type a size and press Enter. Text you type continues the format of the character
+- Pick a font from the list (the fonts of this page come first, then the installed ones;
+  for [new text](#adding-text), the standard fonts in between) or type a size and press
+  Enter. Text you type continues the format of the character
   before it.
 - Apply as usual (Enter, Ctrl+Enter in a paragraph, or a click elsewhere). The undo step
   is called **Format text** or **Format paragraph** when only the format changed.
@@ -558,6 +602,10 @@ work inside the text editors too.
 | Keep a drag straight | Shift while dragging |
 | Cancel a drag, move or resize | Esc |
 | Resize freely / about the centre | Shift / Alt while dragging a handle |
+| **Adding text** | |
+| Text tool | Ctrl+Shift+T |
+| New line / add the text / cancel | Enter / Ctrl+Enter / Esc |
+| Keep the tool for several texts | double-click the T button |
 | **Drawing shapes** | |
 | Square, circle, 15° steps / from the centre | Shift / Alt while drawing |
 | Cancel the shape, then put the tool away | Esc |
@@ -596,10 +644,10 @@ palimpsest --self-test    check that the installation works, without opening a w
 ```
 
 The self-test creates a small PDF, checks that installed fonts can be found, edits its
-text in the original font and in a fallback
-font, makes part of it bold and underlined, inserts an image and resizes, fades and
-reorders it, draws an arrow and a rounded rectangle and restyles and resizes it, deletes
-an image and a page, saves, reopens it and checks the result. It prints one
+text in the original font and in a fallback font, makes part of it bold and underlined,
+inserts an image and resizes, fades and reorders it, draws an arrow and a rounded
+rectangle and restyles and resizes it, adds two lines of new text with Greek letters and
+a ✓, deletes an image and a page, saves, reopens it and checks the result. It prints one
 line per step and ends with `self-test passed` (exit code 0) or the step that failed.
 
 ## Troubleshooting
@@ -649,6 +697,14 @@ Text editing:
 - Retyped characters are not kerned, so in documents that use kerning (LibreOffice,
   groff) the rest of an edited line may shift by up to about a quarter of a point.
 - Which fallback fonts are available depends on the fonts installed.
+
+New text:
+
+- Text runs left to right on the page as you see it; there is no right-to-left text
+  (Arabic, Hebrew), no shaped scripts (such as Devanagari) and no vertical writing.
+- Lines are 1.2 × the largest size on them apart; there is no setting for line spacing.
+- Text added by clicking, without a box, doesn't wrap: lines run on past the edge of
+  the page if you make them that long.
 
 Paragraphs:
 

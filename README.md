@@ -53,6 +53,8 @@ shown before and after removal](docs/screenshots/watermarks.png)
 
 - Edit text in place, a line or a whole paragraph (re-wrapped, alignment and styles kept)
 - Format selected text: bold, italic, font, size, colour, underline, strikethrough
+- Add new text: a line where you click or a wrapping box you drag, in any font, size,
+  colour and alignment; plain text pasted from other applications too
 - Select, delete, move, cut, copy and paste text, images and shapes
 - Insert images; resize them, change their opacity and bring them forward or back
 - Draw lines, arrows, rectangles, rounded rectangles and ellipses, with outline and fill

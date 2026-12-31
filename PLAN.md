@@ -536,7 +536,7 @@ still be edited, deleted and moved again, at full quality.
 - **Hit-testing** follows the geometry: near a line or outline (tolerance plus half the
   width), inside a fill or an arrowhead.
 
-### 4.7b Adding text (G13, `new_text.py`) — core done, tool planned
+### 4.7b Adding text (G13, `new_text.py`) ✔ done
 - **Page content, not an annotation:** new text is written into the page, so every
   reader shows and prints it and it can be searched and copied. (A FreeText annotation
   would be the alternative; annotation authoring is a non-goal.)
@@ -1035,7 +1035,7 @@ Phase 9).
   the width, line end handles with 15° steps, Esc cancelling, the Size dialog on shapes.
   Saved files pass `qpdf --check`; the self-test has a shapes step.
 
-### Phase 11 — Adding text (G13) — in progress
+### Phase 11 — Adding text (G13) ✔ done
 Add new text to a page: a single line where you click, or a box that wraps where you
 drag, typed in the existing editor with the format bar, written as page content (§4.7b).
 Groundwork that exists:
@@ -1083,8 +1083,10 @@ Steps, in order (each usable on its own):
    of the page wrap at that width. Whitespace only is nothing to paste; more than
    20,000 characters is refused.
    Tests: 6 more in `tests/test_new_text.py`, 4 in `tests/test_new_text_ui.py`.
-5. **Self-test and docs:** a self-test step "add text" (a line with ΑΒΓ ✓, saved and read
-   back); the user guide, the README feature list and shortcuts.
+5. ✔ **Self-test and docs:** a self-test step "add text" (two lines with ΑΒΓ ✓, placed
+   within 0.5 pt, saved and read back: 11 checks now); the user guide's "Adding text"
+   section (with pasting, the format bar's extras, shortcuts and limitations); the
+   README feature list (its shortcuts are in the guide).
 
 Acceptance criteria:
 - Added text reads back exactly (`get_text`), in the chosen font, size and colour, at the
@@ -1095,6 +1097,11 @@ Acceptance criteria:
 - Added text can then be edited (F2, Shift+F2), formatted, moved, copied, pasted and
   deleted like any text; undo and redo restore exactly.
 - Saved files open in other readers with the text selectable and searchable.
+
+Results: all met on Linux (578 tests, 10 skipped); the Windows CI job runs the same
+tests and the self-test of the built `.exe`. Added text is checked with `qpdf --check`
+and read back with MuPDF; copy and paste of placed-form text was covered before
+(`test_pasted_objects_can_be_moved_and_edited`).
 
 ### After Phase 10 — Publishing ✔ done
 - Public repository on GitHub with the AGPL-3.0 `LICENSE`, a README with the name's
