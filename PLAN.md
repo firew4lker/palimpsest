@@ -28,6 +28,7 @@ builds the AppImage, and tags `v*` publish it as a GitHub release (§4.8).
 | G10 | Format selected text: bold, italic, font, size, colour, underline | Could |
 | G11 | Images: import, resize, stacking order (front/back), transparency | Could |
 | G12 | Draw simple shapes: lines, arrows, rectangles, rounded rectangles, ellipses, with colours, line width and fill | Could |
+| G13 | Add new text: a line, or a box that wraps, with font, size, colour, styles and alignment | Could |
 
 ### Non-goals
 Form creation/filling, form JavaScript, digital signatures, OCR, annotation authoring
@@ -535,6 +536,35 @@ still be edited, deleted and moved again, at full quality.
 - **Hit-testing** follows the geometry: near a line or outline (tolerance plus half the
   width), inside a fill or an arrowhead.
 
+### 4.7b Adding text (G13, `new_text.py`) — planned
+- **Page content, not an annotation:** new text is written into the page, so every
+  reader shows and prints it and it can be searched and copied. (A FreeText annotation
+  would be the alternative; annotation authoring is a non-goal.)
+- **Its own form,** like a shape (§4.7a): a placed form (`/PDFEditorPlaced`) on top of the
+  page, its content in displayed coordinates and its `/Matrix` the inverse of the page
+  transform, so rotated and cropped pages need nothing special. Its info records that it
+  is added text, with the box width (none for a single line) and the alignment.
+- **Afterwards it is ordinary text.** Text in placed forms is already found, edited,
+  formatted, moved, copied and deleted (`test_moved_text_can_be_edited_and_deleted`,
+  `test_pasted_objects_can_be_moved_and_edited`), so new text needs nothing of its own
+  after it is placed.
+- **Layout:** `paragraph._layout` works from the glyphs already on the page, so new text
+  gets a small layout of its own: each character's font chosen as for an edit (the
+  chosen font, then `fonts.fallback_font` for characters it lacks), widths from the same
+  encoders, greedy word wrapping at the box width, left / centre / right / justified
+  alignment, a line pitch of 1.2 × the size, and the operators written by the same
+  writer as edits (fonts added as page resources, subsets embedded once). Step 1 checks
+  whether that writer can be driven from a made-up `Line`; if not, it gets a thin
+  separate entry point.
+- **Fonts:** the font menu offers the document's fonts that can draw new text first
+  (complete fonts, not subsets, and the standard 14), then the standard 14, then the
+  installed fonts (fontconfig, or `windows_fonts` on Windows). The default is the last
+  font used, else Helvetica 12 pt black. The standard 14 need nothing embedded but cover
+  only Latin-1 (WinAnsi): Greek, ✓ and the like fall back per character to an embedded
+  subset of an installed font, as in edits.
+- **Limits** (as for editing): horizontal text only (on the displayed page), no
+  right-to-left or shaped scripts (Arabic, Indic), no vertical writing.
+
 ### 4.8 Preferences, shortcuts, error reporting, packaging
 **Preferences** (`ui/preferences.py`, Edit ▸ Preferences…, Ctrl+,): one `Preferences`
 dataclass, each field stored in QSettings (`view/zoom`, `edit/fit`, …); values that can't
@@ -993,6 +1023,48 @@ Phase 9).
   edited fields, the colour palette, More… and recent colours, handle resizes keeping
   the width, line end handles with 15° steps, Esc cancelling, the Size dialog on shapes.
   Saved files pass `qpdf --check`; the self-test has a shapes step.
+
+### Phase 11 — Adding text (G13) — planned
+Add new text to a page: a single line where you click, or a box that wraps where you
+drag, typed in the existing editor with the format bar, written as page content (§4.7b).
+Groundwork that exists:
+- Placed forms with a `/Matrix` and an info record, and adding one on top of a page as
+  one undo step (`shapes`, `placement.insert_image`).
+- The rich-text editor overlay with per-character `Format`s and the format bar (Phase 8).
+- Fonts: encoders, the standard 14, `fallback_font`, subset embedding (Phases 5, 8), and
+  installed fonts on Linux and Windows.
+- Text in placed forms can already be edited, formatted, moved, copied and deleted.
+
+Steps, in order (each usable on its own):
+1. **Core (`core/new_text.py`):** `insert_text(session, index, at, text, formats, *,
+   width=None, align=LEFT)`: lays out and writes the text in a new placed form, its
+   top-left at `at` (displayed page coordinates), wrapping at `width` points if given.
+   Works on rotated and cropped pages. Returns the new text objects; undo step "Add text".
+   Empty or all-space text adds nothing.
+2. **Tool:** Insert ▸ Text (Ctrl+Shift+T, if still free then; no single-key shortcuts
+   are used yet) and a toolbar button, next to the shapes:
+   - click: a single line at that point; drag: a box of that width that wraps (its height
+     grows with the text);
+   - the editor opens there with the format bar, in the last-used style; Enter starts a
+     new line, Ctrl+Enter or a click outside adds the text, Esc cancels (nothing added);
+   - afterwards the new text is selected and the tool goes back to Select.
+3. **Fonts and defaults:** the font menu ordered as in §4.7b; the last-used font, size,
+   colour and alignment remembered (Preferences, like the shape style).
+4. **Paste plain text:** text on the clipboard from another application (no fragment, no
+   image) is pasted as new text at the default style, centred on the clicked point or at
+   the view's centre. (Optional.)
+5. **Self-test and docs:** a self-test step "add text" (a line with ΑΒΓ ✓, saved and read
+   back); the user guide, the README feature list and shortcuts.
+
+Acceptance criteria:
+- Added text reads back exactly (`get_text`), in the chosen font, size and colour, at the
+  clicked point (within 0.5 pt), on normal, rotated (90/180/270) and cropped pages.
+- A box wraps at its width with the chosen alignment; no line is wider than the box.
+- Characters the chosen font lacks (Greek, ✓, €) use an embedded subset of an installed
+  font, on Linux and Windows; the file passes `qpdf --check`.
+- Added text can then be edited (F2, Shift+F2), formatted, moved, copied, pasted and
+  deleted like any text; undo and redo restore exactly.
+- Saved files open in other readers with the text selectable and searchable.
 
 ### After Phase 10 — Publishing ✔ done
 - Public repository on GitHub with the AGPL-3.0 `LICENSE`, a README with the name's
