@@ -1,14 +1,17 @@
-# PyInstaller spec for the AppImage build (see packaging/build_appimage.sh).
+# PyInstaller spec for the AppImage build (see packaging/build_appimage.sh) and the
+# Windows build (see packaging/build_windows.ps1).
 # Build: pyinstaller --noconfirm --distpath build/dist --workpath build/pyinstaller \
 #            packaging/palimpsest.spec
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_submodules
 
 ROOT = Path(SPECPATH).parent
 SRC = ROOT / "src"
+WINDOWS = sys.platform == "win32"
 
 # fontTools imports its table modules lazily, by name.
 hidden = (collect_submodules("fontTools.ttLib.tables")
@@ -57,9 +60,24 @@ KEEP_PLUGINS = {
 }
 
 
+if WINDOWS:
+    KEEP_PLUGINS = {
+        "platforms": {"qwindows.dll", "qoffscreen.dll"}, "styles": None,
+        "imageformats": {"qsvg.dll", "qjpeg.dll", "qgif.dll", "qico.dll", "qwebp.dll"},
+        "iconengines": {"qsvgicon.dll"},
+    }
+# Libraries that only dropped Windows plugins use, and the software OpenGL (not used).
+UNUSED_DLLS = re.compile(r"PySide6/(opengl32sw|Qt6(Qml|Quick|Pdf|VirtualKeyboard|OpenGL)\w*)"
+                         r"\.dll", re.I)
+# PyMuPDF's layout analysis models and C++ development files: large, never used here.
+UNUSED_PYMUPDF = ("pymupdf/layout/resources/", "pymupdf/mupdf-devel/")
+
+
 def wanted(entry):
     dest = entry[0].replace("\\", "/")
-    marker = "PySide6/Qt/plugins/"
+    if WINDOWS and (UNUSED_DLLS.fullmatch(dest) or dest.startswith(UNUSED_PYMUPDF)):
+        return False
+    marker = "PySide6/plugins/" if WINDOWS else "PySide6/Qt/plugins/"
     if marker not in dest:
         return True
     group, _, name = dest.split(marker, 1)[1].partition("/")
@@ -106,9 +124,19 @@ def bundled(entry):
     return entry[0].replace("\\", "/").rsplit("/", 1)[-1] not in HOST_LIBRARIES
 
 
-a.binaries = prune_libraries([b for b in a.binaries if wanted(b) and bundled(b)])
+a.binaries = [b for b in a.binaries if wanted(b) and bundled(b)]
+if not WINDOWS:
+    a.binaries = prune_libraries(a.binaries)
 a.datas = [d for d in a.datas if wanted(d)]
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="palimpsest",
-          console=False, strip=False, upx=False)
+          console=False, strip=False, upx=False,
+          icon=str(ROOT / "build" / "palimpsest.ico") if WINDOWS else None)
 coll = COLLECT(exe, a.binaries, a.datas, strip=False, upx=False, name="palimpsest")
+if WINDOWS:
+    # Also everything in one file, which unpacks itself to a temporary folder when run.
+    version = re.search(r'__version__ = "(.+?)"',
+                        (SRC / "palimpsest" / "__init__.py").read_text("utf-8"))[1]
+    EXE(pyz, a.scripts, a.binaries, a.datas, [], name=f"Palimpsest-{version}-x86_64",
+        console=False, strip=False, upx=False,
+        icon=str(ROOT / "build" / "palimpsest.ico"))
