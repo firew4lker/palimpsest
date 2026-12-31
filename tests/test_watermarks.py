@@ -1,14 +1,13 @@
 """core.watermarks: detection, removal (render-compared with clean pages), previews."""
 
 import io
-import subprocess
 
 import pikepdf
 import pymupdf
 import pytest
 
 from fixtures.make_fixtures import WATERMARK_PAGES, _text_doc
-from helpers import copy_fixture
+from helpers import copy_fixture, qpdf_ok
 from palimpsest.core import watermarks as W
 from palimpsest.core.session import DocumentSession
 from palimpsest.core.watermarks import Source
@@ -161,7 +160,7 @@ def test_removed_watermark_gone_from_saved_file(open_copy, name):
     s = open_copy(name)
     W.remove(s, [c for c in W.detect(s) if c.confident])
     s.save()
-    assert subprocess.run(["qpdf", "--check", str(s.path)], capture_output=True).returncode == 0
+    assert qpdf_ok(s.path)
     with pymupdf.open(s.path) as doc:
         for page in doc:
             text = page.get_text()

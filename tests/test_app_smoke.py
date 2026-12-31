@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SRC = Path(__file__).resolve().parents[1] / "src"
 
 
@@ -23,6 +25,7 @@ def test_core_does_not_import_qt():
     assert subprocess.run([sys.executable, "-c", code], env=env).returncode == 0
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="LD_LIBRARY_PATH is for Linux")
 def test_frozen_build_gives_children_the_original_library_path():
     from palimpsest.app import restore_system_library_path
     bundle = "/opt/palimpsest/_internal"
@@ -51,7 +54,7 @@ def test_self_test_reports_a_bundle_on_the_library_path(monkeypatch, tmp_path):
 
 
 def test_self_test_fails_when_only_the_standard_fonts_are_known(monkeypatch, tmp_path):
-    """Without fontconfig (e.g. on Windows) only the standard PDF families are listed."""
+    """Without fontconfig only the standard PDF families are listed."""
     from palimpsest.core import fonts, selftest
     monkeypatch.setattr(fonts, "installed_families",
                         lambda: tuple(sorted(fonts.STANDARD_FAMILIES)))

@@ -62,6 +62,14 @@ def _png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
 
 
 def _find_font(pattern: str) -> str:
+    if sys.platform == "win32":
+        # No fontconfig, no DejaVu. (Segoe UI, as most other Windows fonts draw the space
+        # and the no-break space with one glyph, which PyMuPDF then writes as the latter.)
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+        from palimpsest.core import windows_fonts
+        family, _, style = pattern.partition(":style=")
+        return windows_fonts.match(family.replace("DejaVu Sans", "Segoe UI"),
+                                   style == "Bold", False)[0].path
     result = subprocess.run(["fc-match", "-f", "%{file}", pattern],
                             capture_output=True, text=True, check=True)
     path = result.stdout.strip()

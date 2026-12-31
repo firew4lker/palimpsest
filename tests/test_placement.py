@@ -1,12 +1,11 @@
 """core.placement: moving, copying, cutting and pasting page objects exactly."""
 
-import subprocess
 
 import pymupdf
 import pytest
 
 from fixtures.make_fixtures import LAYOUT_LINES, LINES
-from helpers import copy_fixture
+from helpers import copy_fixture, qpdf_ok
 from palimpsest.core import objects as O
 from palimpsest.core import placement as P
 from palimpsest.core import text_edit
@@ -176,7 +175,7 @@ def test_moving_an_image_does_not_duplicate_it(open_copy, tmp_path):
         images = {x for page in doc for x, *_ in page.get_images(full=True)}
     assert len(images) == 2
     assert out.stat().st_size < size_before + 20_000
-    assert subprocess.run(["qpdf", "--check", str(out)], capture_output=True).returncode == 0
+    assert qpdf_ok(out)
 
 
 def test_zero_move_changes_nothing(open_copy):

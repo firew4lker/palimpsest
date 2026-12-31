@@ -9,7 +9,7 @@ import pytest
 from fixtures.make_fixtures import (
     PARA_CENTERED, PARA_HEADING, PARA_JUSTIFIED, PARA_LEFT, PARA_SPLIT,
 )
-from helpers import copy_fixture
+from helpers import copy_fixture, qpdf_ok
 from palimpsest.core import objects as O
 from palimpsest.core import paragraph as P
 from palimpsest.core.paragraph import Align
@@ -231,8 +231,7 @@ def test_saved_file_is_valid(para_session, tmp_path):
     P.replace_paragraph(s, obj, PARA_JUSTIFIED.replace("book", "printed book"))
     out = tmp_path / "out.pdf"
     s.save(out)
-    assert subprocess.run(["qpdf", "--check", str(out)],
-                          capture_output=True).returncode == 0
+    assert qpdf_ok(out)
     with pymupdf.open(out) as doc:
         assert "printed book" in " ".join(doc[0].get_text().split())
 

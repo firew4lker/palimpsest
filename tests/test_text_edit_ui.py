@@ -6,7 +6,7 @@ from PySide6.QtTest import QTest
 
 from conftest import process_until
 from fixtures.make_fixtures import LAYOUT_LINES, LINES
-from helpers import copy_fixture
+from helpers import SANS, copy_fixture
 from palimpsest.core import objects as O
 from palimpsest.core import text_edit as T
 
@@ -117,7 +117,7 @@ def test_info_shows_font_substitution_and_overflow(open_win):
     overlay = win.page_view.text_overlay
     overlay.editor.setText(LINES[0] + " Ωμέγα")
     win._update_edit_plan()
-    assert "substituted" in overlay.info.text() and "DejaVu" in overlay.info.text()
+    assert "substituted" in overlay.info.text() and SANS in overlay.info.text()
     assert "longer" in overlay.info.text()
     overlay.editor.setText("Short")
     win._update_edit_plan()

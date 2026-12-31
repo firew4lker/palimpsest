@@ -1,8 +1,11 @@
 import os
+import sys
 import time
 
 # Run Qt without a display (CI, headless tests). Must be set before Qt is imported.
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+if sys.platform == "win32":     # where the offscreen platform finds no fonts by itself
+    os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ["SystemRoot"], "Fonts"))
 
 # Qt before PyMuPDF (which the fixtures import): on Windows, importing PyMuPDF or
 # onnxruntime first makes the Qt import crash (access violation), most likely because
@@ -24,9 +27,13 @@ def pdfs(tmp_path_factory) -> dict:
 
 @pytest.fixture(scope="session")
 def qapp():
+    from PySide6.QtGui import QFont
     from PySide6.QtWidgets import QApplication
 
-    return QApplication.instance() or QApplication([])
+    app = QApplication.instance() or QApplication([])
+    if sys.platform == "win32":     # as Windows itself does, but not the offscreen platform
+        QFont.insertSubstitution("Helvetica", "Arial")
+    return app
 
 
 @pytest.fixture

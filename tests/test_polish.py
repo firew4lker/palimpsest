@@ -12,7 +12,7 @@ from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QColor, QKeySequence
 
 from conftest import process_until
-from helpers import copy_fixture
+from helpers import child_env, copy_fixture
 from palimpsest.core import pages
 from palimpsest.core.session import DocumentSession, backup_path
 from palimpsest.ui.errors import ErrorReporter, environment_report
@@ -313,8 +313,7 @@ def test_previous_crash_is_reported_once(tmp_path, qapp):
             "faulthandler._sigsegv()\n")
     env_path = str(ROOT / "src")
     result = subprocess.run([sys.executable, "-c", code], capture_output=True,
-                            env={"PYTHONPATH": env_path, "QT_QPA_PLATFORM": "offscreen",
-                                 "PATH": "/usr/bin:/bin"})
+                            env=child_env(PYTHONPATH=env_path, QT_QPA_PLATFORM="offscreen"))
     assert result.returncode != 0
     r = ErrorReporter(folder)
     r.run_dialog = lambda dialog: 0
@@ -350,8 +349,8 @@ def test_self_test_passes(tmp_path):
 
 
 def test_command_line_version_and_self_test():
-    env = {"PYTHONPATH": str(ROOT / "src"), "PATH": "/usr/bin:/bin",
-           "QT_QPA_PLATFORM": "offscreen", "HOME": "/nonexistent"}
+    env = child_env(PYTHONPATH=str(ROOT / "src"), QT_QPA_PLATFORM="offscreen",
+                    HOME="/nonexistent")
     out = subprocess.run([sys.executable, "-m", "palimpsest", "--version"],
                          capture_output=True, text=True, env=env)
     assert out.stdout.strip().startswith("Palimpsest ")
@@ -360,7 +359,7 @@ def test_command_line_version_and_self_test():
     assert out.returncode == 0, out.stdout + out.stderr
 
 
-def test_packaging_files_exist_and_are_valid():
+def test_packaging_files_exist_and_are_valid(qapp):
     for name in ("palimpsest.desktop", "palimpsest.metainfo.xml", "palimpsest.spec",
                  "launcher.py", "build_appimage.sh"):
         assert (ROOT / "packaging" / name).is_file(), name

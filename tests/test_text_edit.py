@@ -5,13 +5,12 @@ must render exactly as before. That proves the rest of the line kept its glyph
 positions, font, size, spacing, colour and stacking.
 """
 
-import subprocess
 
 import pymupdf
 import pytest
 
 from fixtures.make_fixtures import CUSTOM_ENCODING_TEXT, LAYOUT_COVER, LAYOUT_LINES, LINES
-from helpers import copy_fixture
+from helpers import CHECK_MARK_FONT, SANS, SANS_REGULAR, copy_fixture, qpdf_ok
 from palimpsest.core import fonts
 from palimpsest.core import objects as O
 from palimpsest.core import text_edit as T
@@ -118,10 +117,10 @@ def test_original_font_reused_when_glyphs_allow(open_copy):
 def test_missing_glyph_uses_fallback_only_for_that_character(open_copy):
     s = open_copy("subset_font")
     plan = edit(s, LINES[0], "The quick brown fox jumps over the lazy døg€.")
-    assert plan.substitutes == ["DejaVu Sans"]
+    assert plan.substitutes == [SANS]
     spans = [sp for b in s.doc[0].get_text("dict")["blocks"]
              for ln in b["lines"][:1] for sp in ln["spans"]]
-    original = [sp["text"] for sp in spans if sp["font"] == "DejaVu Sans Book"]
+    original = [sp["text"] for sp in spans if sp["font"] == SANS_REGULAR]
     assert "The quick brown fox jumps over the lazy d" in "".join(original)
 
 
@@ -129,7 +128,7 @@ def test_standard_font_fallback_needs_no_embedding(open_copy):
     s = open_copy("plain_text")
     size = len(s.doc.tobytes())
     plan = edit(s, LINES[0], "The quick brown fox — ✓")
-    assert "DejaVu Sans" in plan.substitutes[0]   # ✓ isn't in Helvetica
+    assert CHECK_MARK_FONT in plan.substitutes[0]   # ✓ isn't in Helvetica
     assert "The quick brown fox — ✓" in texts(s)
     assert len(s.doc.tobytes()) - size < 30_000   # a subset, not a whole font
 
@@ -145,8 +144,8 @@ def test_fallback_order():
     assert fonts.fallback_font("Helvetica-Bold", 0, "Hi").base14 == "Helvetica-Bold"
     assert fonts.fallback_font("Times-Italic", 0, "Hi").base14 == "Times-Italic"
     # Otherwise the installed font of the same family, if there is one...
-    dejavu = fonts.fallback_font("DejaVuSans", 4, "Hi")   # MuPDF flags it serif
-    assert dejavu.path and "DejaVu" in dejavu.display
+    same = fonts.fallback_font(SANS.replace(" ", ""), 4, "Hi")   # MuPDF flags it serif
+    assert same.path and SANS in same.display
     # ...else the metric-compatible standard font.
     arial = fonts.fallback_font("ArialMT", 0, "Hi")
     assert arial.base14 == "Helvetica" or "Arial" in arial.display
@@ -249,7 +248,7 @@ def test_saved_file_is_valid(open_copy):
     s = open_copy("text_layout")
     edit(s, LAYOUT_LINES[3], "Total due: 5 EUR by Monday, Ωμέγα.")
     s.save()
-    assert subprocess.run(["qpdf", "--check", str(s.path)], capture_output=True).returncode == 0
+    assert qpdf_ok(s.path)
     with pymupdf.open(s.path) as doc:
         assert "Total due: 5 EUR by Monday, Ωμέγα." in doc[0].get_text()
 

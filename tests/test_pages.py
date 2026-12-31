@@ -2,13 +2,13 @@
 
 import os
 import stat
-import subprocess
+import sys
 
 import pymupdf
 import pytest
 
 from fixtures.make_fixtures import ENCRYPTED_OWNER_PW, ENCRYPTED_USER_PW, TEN_PAGES_COUNT
-from helpers import copy_fixture, labels_of, numbered, page_labels
+from helpers import copy_fixture, labels_of, numbered, page_labels, qpdf_ok
 from palimpsest.core import pages, session as session_module
 from palimpsest.core.pages import PageError
 from palimpsest.core.session import DocumentSession, PasswordRequired, SaveError
@@ -25,13 +25,6 @@ def ten(pdfs, tmp_path):
 
 def labels(session):
     return page_labels(session.doc)
-
-
-def qpdf_ok(path, password=None):
-    cmd = ["qpdf", "--check", str(path)]
-    if password:
-        cmd.insert(1, f"--password={password}")
-    return subprocess.run(cmd, capture_output=True).returncode == 0
 
 
 # ------------------------------------------------------------------ delete
@@ -258,6 +251,7 @@ def test_save_keeps_encryption(pdfs, tmp_path):
     session.close()
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no file modes")
 def test_save_preserves_file_mode(ten):
     os.chmod(ten.path, 0o640)
     pages.rotate_pages(ten, [0], 90)
@@ -269,12 +263,15 @@ def test_failed_save_keeps_original(ten, tmp_path):
     with pytest.raises(SaveError):
         ten.save(tmp_path / "no-such-dir" / "out.pdf")
     pages.delete_pages(ten, [0])
-    os.chmod(ten.path.parent, 0o500)  # directory not writable
+    # Nothing can be written: a read-only file (Windows) or directory.
+    locked = ten.path if sys.platform == "win32" else ten.path.parent
+    os.chmod(locked, 0o500)
     try:
         with pytest.raises(SaveError):
             ten.save()
     finally:
-        os.chmod(ten.path.parent, 0o700)
+        os.chmod(locked, 0o700)
+    assert [p.name for p in ten.path.parent.glob(".*.pdf")] == []   # no temporary file left
     assert labels_of(ten.path) == numbered(*ALL)
     assert ten.modified
 

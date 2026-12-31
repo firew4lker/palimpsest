@@ -1,13 +1,11 @@
 """Phase 10: drawing shapes (core/shapes.py, core/drawing.py)."""
 
 import math
-import shutil
-import subprocess
 
 import pymupdf
 import pytest
 
-from helpers import copy_fixture
+from helpers import copy_fixture, qpdf_ok
 from palimpsest.core import drawing as D
 from palimpsest.core import objects as O
 from palimpsest.core import placement as PL
@@ -53,11 +51,9 @@ def close(a, b, tol=40):
 
 
 def check_qpdf(s, tmp_path):
-    if shutil.which("qpdf") is None:
-        pytest.skip("qpdf not installed")
     out = tmp_path / "out.pdf"
     s.save(out)
-    assert subprocess.run(["qpdf", "--check", str(out)], capture_output=True).returncode == 0
+    assert qpdf_ok(out)
 
 
 def draw(s, kind, p0, p1, page=0, **style):

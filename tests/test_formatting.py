@@ -2,14 +2,12 @@
 strikethrough; and keeping the styles PDF writers fake (stroked, slanted, bars)."""
 
 import dataclasses
-import shutil
-import subprocess
 
 import pymupdf
 import pytest
 
 from fixtures.make_fixtures import LINES, PARA_LEFT, STYLE_LINES
-from helpers import copy_fixture
+from helpers import SANS, SERIF, copy_fixture, qpdf_ok
 from palimpsest.core import formatting as F
 from palimpsest.core import objects as O
 from palimpsest.core import paragraph as P
@@ -104,7 +102,7 @@ CHANGES = {
     "size": {"size": 20.0},
     "underline": {"underline": True},
     "strike": {"strike": True},
-    "font": {"family": "DejaVu Serif"},
+    "font": {"family": SERIF},
     "several": {"bold": True, "italic": True, "underline": True, "color": 0x0044AA},
 }
 
@@ -132,7 +130,7 @@ def test_bold_uses_the_best_available_face(pdfs, tmp_path):
     (tmp_path / "b").mkdir()
     s = open_copy(pdfs, tmp_path / "b", "subset_font")
     _f, plan = format_line(s, LINES[0], "quick", bold=True)
-    assert plan.notes == ["DejaVu Sans Bold (installed)"] and not plan.substitutes
+    assert plan.notes == [f"{SANS} Bold (installed)"] and not plan.substitutes
 
 
 def test_page_fonts_come_first(pdfs, tmp_path):
@@ -259,15 +257,12 @@ def test_larger_text_pushes_the_lines_below_down(pdfs, tmp_path):
 
 
 def test_formatted_files_pass_qpdf(pdfs, tmp_path):
-    if shutil.which("qpdf") is None:
-        pytest.skip("qpdf not installed")
     s = open_copy(pdfs, tmp_path, "subset_font")
     format_line(s, LINES[0], "quick", bold=True, underline=True)
-    format_line(s, LINES[1], "box", italic=True, family="DejaVu Serif", color=0x2255AA)
+    format_line(s, LINES[1], "box", italic=True, family=SERIF, color=0x2255AA)
     format_line(s, LINES[2], "black", strike=True, size=18.0)
     out = tmp_path / "formatted.pdf"
     s.save(out)
-    assert subprocess.run(["qpdf", "--check", str(out)],
-                          capture_output=True).returncode == 0
+    assert qpdf_ok(out)
     reopened = DocumentSession.open(out)
     assert formats(reopened, LINES[0])[LINES[0].index("quick")].bold

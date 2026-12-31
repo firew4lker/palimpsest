@@ -1,12 +1,11 @@
 """core.objects / core.content_filter: listing, hit-testing, precise deletion."""
 
-import subprocess
 
 import pymupdf
 import pytest
 
 from fixtures.make_fixtures import OVERLAP_BODY, WATERMARK_PAGES
-from helpers import copy_fixture
+from helpers import copy_fixture, qpdf_ok
 from palimpsest.core import objects as O
 from palimpsest.core.objects import Kind, ObjectError
 from palimpsest.core.session import DocumentSession
@@ -36,10 +35,6 @@ def find(session, page, kind, text=None):
 
 def words(session, page=0):
     return [(w[4], round(w[0], 1), round(w[3], 1)) for w in session.doc[page].get_text("words")]
-
-
-def qpdf_ok(path):
-    return subprocess.run(["qpdf", "--check", str(path)], capture_output=True).returncode == 0
 
 
 # ------------------------------------------------------------------- listing
