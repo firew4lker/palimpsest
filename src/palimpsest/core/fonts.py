@@ -8,8 +8,8 @@ font only contains the glyphs the original text needed).
 
 When the font can't draw some character, ``fallback_font`` picks a replacement: one of
 the standard 14 PDF fonts (nothing to embed) when it covers the text and resembles the
-original, otherwise the closest installed font found through fontconfig, embedded as a
-small subset containing just the characters needed.
+original, otherwise the closest installed font found through fontconfig (on Windows,
+``windows_fonts``), embedded as a small subset containing just the characters needed.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import functools
 import io
 import re
 import subprocess
+import sys
 import unicodedata
 from dataclasses import dataclass, field
 
@@ -684,9 +685,18 @@ def _winansi(text: str) -> bool:
         return False
 
 
+def _display(family: str, style: str) -> str:
+    return family if style in ("Regular", "Book", "Roman") else f"{family}\t{style}"
+
+
 @functools.cache
 def _fc_matches(family: str, bold: bool, italic: bool,
                 charset: str = "") -> tuple[tuple[str, str, int], ...]:
+    if sys.platform == "win32":
+        from palimpsest.core import windows_fonts
+        return tuple((_display(face.family, face.style), face.path, face.index)
+                     for face in windows_fonts.match(family, bold, italic, charset,
+                                                     FALLBACK_CANDIDATES))
     pattern = family + (":bold" if bold else "") + (":italic" if italic else "")
     if charset:
         pattern += ":charset=" + " ".join(f"{ord(ch):x}" for ch in charset)
@@ -702,8 +712,7 @@ def _fc_matches(family: str, bold: bool, italic: bool,
         if len(parts) != 4 or not parts[2].lower().endswith((".ttf", ".otf", ".ttc")):
             continue
         fam, sty, path, index = parts
-        display = fam if sty in ("Regular", "Book", "Roman") else f"{fam}\t{sty}"
-        result.append((display, path, int(index or 0)))
+        result.append((_display(fam, sty), path, int(index or 0)))
         if len(result) >= FALLBACK_CANDIDATES:
             break
     return tuple(result)
@@ -820,9 +829,12 @@ STANDARD_FAMILIES = frozenset({"Helvetica", "Times", "Courier"})
 
 @functools.cache
 def installed_families() -> tuple[str, ...]:
-    """Font families installed on the system (fontconfig), sorted; the standard PDF
-    families are always included."""
+    """Font families installed on the system, sorted; the standard PDF families are
+    always included."""
     names = set(STANDARD_FAMILIES)
+    if sys.platform == "win32":
+        from palimpsest.core import windows_fonts
+        return tuple(sorted(names | windows_fonts.families(), key=str.lower))
     try:
         out = subprocess.run(["fc-list", "--format", "%{family[0]}\n", ":scalable=true"],
                              capture_output=True, text=True, timeout=20).stdout
