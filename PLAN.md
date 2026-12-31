@@ -1054,8 +1054,12 @@ as six commits on the `windows` branch, tested in the VM and merged.
   deselected); an AppImage built from it bundles the same libraries and passes its
   self-test.
 - CI: the `windows` job (§4.8) runs the tests and builds the `.exe`.
-- Releases include the single `.exe` (from the first release after the port).
-- **Open:** Windows 11 and a PC that never had Python untested; files locked by other programs (e.g. Acrobat) still can't be saved over.
+- Releases include the single `.exe` (from 0.1.8).
+- ✅ 0.1.8's released `.exe` works on the Windows 10 VM and on a fresh Windows 10 PC that
+  never had Python (nothing to install: its bundled libraries, the C++ runtime included,
+  are enough); the AppImage works on Linux.
+- **Open:** Windows 11 untested; files locked by other programs (e.g. Acrobat) still
+  can't be saved over.
 
 ## 6. Testing strategy
 - **Unit tests** on `core/` against generated fixtures, with no GUI.
