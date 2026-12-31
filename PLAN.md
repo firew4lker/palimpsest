@@ -629,13 +629,12 @@ AppImage runs on that and newer distributions):
   limit): the self-test, the test suite (pytest's `faulthandler_timeout`: a test over
   2 minutes prints every thread's stack), the app built with `build_windows.ps1`, the
   built `.exe`'s self-test (by its exit code: a windowed exe prints nothing) and a
-  20-second start; the `.exe` is uploaded as the `Palimpsest-Windows` artifact. A failure
-  fails the run, but releases don't wait for it.
-- On a tag `v*`: the same, then a GitHub release with the AppImage and generated notes,
-  only if every job passed.
+  20-second start; the `.exe` is uploaded as the `Palimpsest-Windows` artifact.
+- On a tag `v*`: the same, then a GitHub release with the AppImage, the Windows `.exe`
+  and generated notes, only if every job passed (Windows included).
 - **Making a release:** set the version in `pyproject.toml`, `palimpsest/__init__.py`,
-  the AppStream `<releases>` list and the AppImage file names in the README and user
-  guide; commit, tag `vX.Y.Z` and push both. When the release is out, set `pkgver` and
+  the AppStream `<releases>` list and the AppImage and `.exe` file names in the README
+  and user guide; commit, tag `vX.Y.Z` and push both. When the release is out, set `pkgver` and
   `sha256sums` in `packaging/arch-bin/PKGBUILD` (the checksum is on the release page, or
   `gh api repos/firew4lker/palimpsest/releases/tags/vX.Y.Z`), regenerate `.SRCINFO`
   (`makepkg --printsrcinfo > .SRCINFO`), check with `makepkg` and commit. Only the
@@ -1053,8 +1052,8 @@ as six commits on the `windows` branch, tested in the VM and merged.
   deselected); an AppImage built from it bundles the same libraries and passes its
   self-test.
 - CI: the `windows` job (§4.8) runs the tests and builds the `.exe`.
-- **Open:** the `.exe` attached to releases, Windows 11 and a PC that never had Python
-  untested; files locked by other programs (e.g. Acrobat) still can't be saved over.
+- Releases include the single `.exe` (from the first release after the port).
+- **Open:** Windows 11 and a PC that never had Python untested; files locked by other programs (e.g. Acrobat) still can't be saved over.
 
 ## 6. Testing strategy
 - **Unit tests** on `core/` against generated fixtures, with no GUI.

@@ -122,7 +122,14 @@ python -m venv .venv --system-site-packages
 
 ### Windows
 
-With Python 3.12 or newer, in PowerShell in the project folder:
+Download `Palimpsest-0.1.7-x86_64.exe` from the
+[Releases](https://github.com/firew4lker/palimpsest/releases) page and run it: it is one
+file with everything inside, so nothing needs installing. It unpacks itself to a
+temporary folder each time, so it takes a few seconds to start. It isn't code-signed, so
+Windows SmartScreen may warn about an unknown publisher: choose **More info ▸ Run
+anyway**.
+
+From source, with Python 3.12 or newer, in PowerShell in the project folder:
 
 ```powershell
 python -m venv .venv

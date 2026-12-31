@@ -35,9 +35,9 @@ jobs:
         run: python -m pytest -q
 
   windows:
-    # Tests and the standalone app on Windows. Releases don't wait for it (they are of the
-    # AppImage), but a failure here fails the run. Windows Server, with newer C++ runtimes
-    # than a desktop may have; scripts/test-windows.ps1 does the same in a Windows 10/11 VM.
+    # Tests and the standalone app on Windows; releases include the .exe, so they wait for
+    # it. Windows Server, with newer C++ runtimes than a desktop may have;
+    # scripts/test-windows.ps1 does the same in a Windows 10/11 VM.
     name: Windows
     runs-on: windows-latest
     timeout-minutes: 30
@@ -175,7 +175,7 @@ jobs:
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, appimage, newer-distros]
+    needs: [test, appimage, newer-distros, windows]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -183,7 +183,13 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: Palimpsest-AppImage
+      - uses: actions/download-artifact@v8
+        with:
+          name: Palimpsest-Windows
       - uses: softprops/action-gh-release@v3
         with:
-          files: Palimpsest-*-x86_64.AppImage
+          files: |
+            Palimpsest-*-x86_64.AppImage
+            Palimpsest-*-x86_64.exe
+          fail_on_unmatched_files: true
           generate_release_notes: true

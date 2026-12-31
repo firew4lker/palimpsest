@@ -112,6 +112,13 @@ AppImage, which have their own FreeType, draw the text correctly.
 
 ### Windows
 
+Releases include `Palimpsest-<version>-x86_64.exe`, one file with everything inside: no
+installation and no Python needed, just run it (it unpacks itself to a temporary folder,
+so it takes a few seconds to start). It isn't code-signed, so Windows SmartScreen may
+warn about an unknown publisher: **More info ▸ Run anyway**. The latest build is also on
+[Actions](https://github.com/firew4lker/palimpsest/actions/workflows/build.yml), as
+*Palimpsest-Windows* under Artifacts.
+
 From source, with Python 3.12 or newer installed, in PowerShell in the project folder:
 
 ```powershell
