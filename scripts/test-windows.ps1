@@ -6,11 +6,12 @@
 .DESCRIPTION
     For Windows 10 or 11, in Windows PowerShell 5.1 (built in) or PowerShell 7.
     Everything goes into one folder (default: %USERPROFILE%\palimpsest-test), so it is
-    easy to remove: nothing is added to PATH or installed system-wide.
+    easy to remove: nothing is added to PATH, installed or registered.
 
-      1. Python 3.14.10 from python.org (unless Python 3.12 or newer is already there),
-         installed for the current user into the test folder. Its digital signature is
-         checked first.
+      1. Python 3.14.10 from python.org's NuGet package (unless Python 3.12 or newer is
+         already there): a plain zip unpacked into the test folder, with no installer and
+         nothing registered in Windows. The digital signature of its python.exe is
+         checked.
       2. The code, as a zip of the GitHub repository (no git needed).
       3. qpdf, which the tests use to check saved files, from its GitHub releases.
       4. A virtual environment with Palimpsest and its dependencies (pip).
@@ -58,7 +59,8 @@ $ProgressPreference = 'SilentlyContinue'      # Invoke-WebRequest is far faster 
 
 $Repo = 'firew4lker/palimpsest'
 $PythonVersion = '3.14.10'
-$PythonUrl = "https://www.python.org/ftp/python/$PythonVersion/python-$PythonVersion-amd64.exe"
+# python.org's own NuGet package: the full Python, as a zip (python.exe is in tools\).
+$PythonUrl = "https://api.nuget.org/v3-flatcontainer/python/$PythonVersion/python.$PythonVersion.nupkg"
 $QpdfVersion = '12.4.4'
 $QpdfUrl = "https://github.com/qpdf/qpdf/releases/download/v$QpdfVersion/qpdf-$QpdfVersion-msvc64.zip"
 
@@ -137,34 +139,58 @@ function Find-Python {
     return $null
 }
 
+# Pythons registered in Windows (PEP 514: what the python.org installer records), as
+# @{ Version; Exe } with Exe $null when its files are gone, e.g. a deleted folder.
+function Get-RegisteredPython {
+    foreach ($root in 'HKCU:', 'HKLM:') {
+        $core = "$root\Software\Python\PythonCore"
+        foreach ($key in Get-ChildItem $core -ErrorAction SilentlyContinue) {
+            $install = Get-ItemProperty "$($key.PSPath)\InstallPath" -ErrorAction SilentlyContinue
+            if (-not $install) { continue }
+            $exe = $install.ExecutablePath
+            if (-not $exe -and $install.'(default)') { $exe = Join-Path $install.'(default)' 'python.exe' }
+            [pscustomobject]@{
+                Version = $key.PSChildName
+                Exe     = $(if ($exe -and (Test-Path $exe)) { $exe } else { $null })
+            }
+        }
+    }
+}
+
 # ------------------------------------------------------------------ 1. Python
 Step 'Python'
-$python = Join-Path $Folder 'python\python.exe'
+$python = Join-Path $Folder 'python\tools\python.exe'
 if (-not (Test-Path $python)) {
     $found = Find-Python
+    if (-not $found) {
+        # Registered, but neither on PATH nor via the py launcher.
+        $found = Get-RegisteredPython | Where-Object { $_.Exe -and $_.Version -match '^3\.(1[2-9]|[2-9]\d)' } |
+            Sort-Object { [version]($_.Version -replace '[^\d.]', '') } -Descending |
+            Select-Object -First 1 -ExpandProperty Exe
+    }
     if ($found) {
         Write-Host "    using the installed Python: $found"
         $python = $found
     } else {
-        $installer = Get-File $PythonUrl "python-$PythonVersion-amd64.exe"
-        $signature = Get-AuthenticodeSignature $installer
+        # (.zip: Expand-Archive in Windows PowerShell 5.1 opens nothing else.)
+        $package = Get-File $PythonUrl "python-$PythonVersion-nuget.zip"
+        $target = Join-Path $Folder 'python'
+        if (Test-Path $target) { Remove-Item -Recurse -Force $target }
+        Write-Host "    unpacking Python $PythonVersion into $target"
+        Expand-Archive -Path $package -DestinationPath $target
+        if (-not (Test-Path $python)) {
+            throw "python.exe is not in the downloaded package. Delete $package and try again."
+        }
+        $signature = Get-AuthenticodeSignature $python
         if ($signature.Status -ne 'Valid' -or
             $signature.SignerCertificate.Subject -notmatch 'Python Software Foundation') {
-            throw "The Python installer's signature is not valid ($($signature.Status)). Delete $installer and try again."
+            Remove-Item -Recurse -Force $target
+            throw "python.exe's signature is not valid ($($signature.Status)). Delete $package and try again."
         }
         Write-Host "    signature OK: $($signature.SignerCertificate.Subject)"
-        Write-Host "    installing Python $PythonVersion into $Folder\python (current user only)"
-        $target = Join-Path $Folder 'python'
-        $process = Start-Process -FilePath $installer -Wait -PassThru -ArgumentList @(
-            '/quiet', 'InstallAllUsers=0', 'PrependPath=0', 'Shortcuts=0',
-            'Include_launcher=0', 'Include_test=0', 'Include_doc=0',
-            "TargetDir=`"$target`"")
-        if ($process.ExitCode -ne 0 -or -not (Test-Path $python)) {
-            throw "The Python installer failed (exit code $($process.ExitCode))."
-        }
     }
 } else {
-    Write-Host "    already installed: $python"
+    Write-Host "    already unpacked: $python"
 }
 
 # ------------------------------------------------------------------ 2. The code
@@ -198,6 +224,18 @@ if ($qpdfExe) {
 Step 'Virtual environment and dependencies'
 $venv = Join-Path $Folder 'venv'
 $venvPython = Join-Path $venv 'Scripts\python.exe'
+if (Test-Path $venvPython) {
+    # A venv only points to its Python: if that one is gone (or different), start afresh.
+    $saved = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $base = & $venvPython -c 'import sys; print(sys._base_executable)' 2>$null
+    $works = $LASTEXITCODE -eq 0
+    $ErrorActionPreference = $saved
+    if (-not $works -or ((Resolve-Path $python).Path -ne "$base".Trim())) {
+        Write-Host "    the existing environment uses another Python: making it again"
+        Remove-Item -Recurse -Force $venv
+    }
+}
 if (-not (Test-Path $venvPython)) {
     $exit = Invoke-Logged 'venv.txt' $python @('-m', 'venv', $venv)
     if ($exit -ne 0) { throw 'Creating the virtual environment failed (see venv.txt).' }
@@ -344,7 +382,8 @@ $summary | ForEach-Object { Write-Host $_ }
 Write-Host ''
 Write-Host "Results: $Results"
 Write-Host "Zipped:  $resultsZip  (send this file)"
-Write-Host "Remove everything later with:  Remove-Item -Recurse -Force '$Folder'"
+Write-Host "Remove everything later with:"
+Write-Host "    Remove-Item -Recurse -Force '$Folder'"
 
 if ($Launch) {
     Step 'Opening Palimpsest'
