@@ -997,7 +997,7 @@ Phase 9).
 ### After Phase 10 — Publishing ✔ done
 - Public repository on GitHub with the AGPL-3.0 `LICENSE`, a README with the name's
   story and screenshots (`docs/screenshots/make_screenshots.py`), and the CI workflow
-  above. Releases v0.1.0 to v0.1.7 (only v0.1.7 is kept):
+  above. Releases v0.1.0 to v0.1.8 (v0.1.6 to v0.1.8 are kept):
   - 0.1.1: PNG `.DirIcon`; workflow actions on Node.js 24.
   - 0.1.2: the AppImage finds installed fonts on newer systems (library path restored for
     child processes); self-test step "installed fonts".
@@ -1008,6 +1008,8 @@ Phase 9).
   - 0.1.6: saving over a file keeps `name.pdf.bak` by default.
   - 0.1.7: the self-test fails when no installed fonts are found; Qt is loaded before
     PyMuPDF (on Windows the other order crashed).
+  - 0.1.8: Windows: the port (installed fonts, saving over the open file, desktop
+    fixes), and the single `.exe` in the release next to the AppImage.
 - Arch Linux PKGBUILDs `palimpsest-git` and `palimpsest-bin`, and the FreeType 2.15.0
   rotated-text bug tracked down (reproduced with a 1-line page; correct with FreeType
   2.14.3 preloaded; only angles near the diagonals fail).
@@ -1016,7 +1018,7 @@ Phase 9).
   0.1.4, built from the real release, passes its self-test (304 font families) and opens
   its window with no fontconfig warnings.
 
-### Windows port ✔ done (on `main`, not released yet)
+### Windows port ✔ done (released in 0.1.8)
 First tried on Windows 10 in a VM (`scripts/test-windows.ps1`) and briefly in CI (an
 informational `windows-latest` job, removed: it only failed, and its tests hung). Then
 ported in a Claude session on that Windows machine, delivered as six patches

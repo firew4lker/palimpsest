@@ -70,11 +70,11 @@ page (or the latest build from its
 under Artifacts). Make it executable and run it:
 
 ```bash
-chmod +x Palimpsest-0.1.7-x86_64.AppImage
-./Palimpsest-0.1.7-x86_64.AppImage
+chmod +x Palimpsest-0.1.8-x86_64.AppImage
+./Palimpsest-0.1.8-x86_64.AppImage
 ```
 
-You can pass a PDF to open: `./Palimpsest-0.1.7-x86_64.AppImage report.pdf`.
+You can pass a PDF to open: `./Palimpsest-0.1.8-x86_64.AppImage report.pdf`.
 
 The AppImage needs a glibc at least as new as the system it was built on; the published
 builds are made on Ubuntu 22.04. If it doesn't start on an older distribution, build it
@@ -122,7 +122,7 @@ python -m venv .venv --system-site-packages
 
 ### Windows
 
-Download `Palimpsest-0.1.7-x86_64.exe` from the
+Download `Palimpsest-0.1.8-x86_64.exe` from the
 [Releases](https://github.com/firew4lker/palimpsest/releases) page and run it: it is one
 file with everything inside, so nothing needs installing. It unpacks itself to a
 temporary folder each time, so it takes a few seconds to start. It isn't code-signed, so
@@ -151,7 +151,7 @@ downloads `appimagetool` and the AppImage runtime from the AppImage project's Gi
 releases into `build/tools/`. Check a build with:
 
 ```bash
-./dist/Palimpsest-0.1.7-x86_64.AppImage --self-test
+./dist/Palimpsest-0.1.8-x86_64.AppImage --self-test
 ```
 
 ## Dependencies
