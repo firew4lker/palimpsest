@@ -877,23 +877,7 @@ def _write(doc: pymupdf.Document, page: pymupdf.Page, line: Line, out: list[_Out
            fallbacks: dict[int, dict[str, fonts.Fallback]], before: int | None) -> None:
     if not out:
         return
-    # Add each fallback font once, with the characters it will draw.
-    needed: dict[fonts.Fallback, str] = {}
-    originals: dict[fonts.Fallback, str] = {}
-    for index, choice in fallbacks.items():
-        for ch, fb in choice.items():
-            needed[fb] = needed.get(fb, "") + ch
-            originals.setdefault(fb, _original_name(line.styles[index]))
-    added = {fb: fonts.add_fallback(doc, page, fb, chars, originals[fb])
-             for fb, chars in needed.items()}
-    for o in out:
-        if o.encoder is None:
-            choice = fallbacks.get(o.style, {})
-            fb = choice.get(o.ch) or next(iter(choice.values()), None)
-            if fb is None:  # a space in a font without one: position only
-                o.encoder = next(iter(added.values()), None) or _space_less(line, o)
-            else:
-                o.encoder = added[fb]
+    _add_fallbacks(doc, page, line, out, fallbacks)
 
     # Use the page's own name for a font when it has one; otherwise add one.
     names: dict[int, str] = {xref: name for xref, _e, _t, _b, name, _enc, referencer
@@ -919,6 +903,28 @@ def _write(doc: pymupdf.Document, page: pymupdf.Page, line: Line, out: list[_Out
         data = b"ET\n" + data + f"BT\n{tlm} Tm\n".encode()
     block = cs.parse(data)
     cs.set_page_ops(page, ops[:where.index] + block + ops[where.index:])
+
+
+def _add_fallbacks(doc: pymupdf.Document, page: pymupdf.Page, line: Line, out: list[_Out],
+                   fallbacks: dict[int, dict[str, fonts.Fallback]]) -> None:
+    """Add each fallback font once, with the characters it will draw, and give the
+    glyphs that need one its encoder."""
+    needed: dict[fonts.Fallback, str] = {}
+    originals: dict[fonts.Fallback, str] = {}
+    for index, choice in fallbacks.items():
+        for ch, fb in choice.items():
+            needed[fb] = needed.get(fb, "") + ch
+            originals.setdefault(fb, _original_name(line.styles[index]))
+    added = {fb: fonts.add_fallback(doc, page, fb, chars, originals[fb])
+             for fb, chars in needed.items()}
+    for o in out:
+        if o.encoder is None:
+            choice = fallbacks.get(o.style, {})
+            fb = choice.get(o.ch) or next(iter(choice.values()), None)
+            if fb is None:  # a space in a font without one: position only
+                o.encoder = next(iter(added.values()), None) or _space_less(line, o)
+            else:
+                o.encoder = added[fb]
 
 
 def _content(doc: pymupdf.Document, page: pymupdf.Page, line: Line, out: list[_Out],

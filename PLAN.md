@@ -536,26 +536,37 @@ still be edited, deleted and moved again, at full quality.
 - **Hit-testing** follows the geometry: near a line or outline (tolerance plus half the
   width), inside a fill or an arrowhead.
 
-### 4.7b Adding text (G13, `new_text.py`) — planned
+### 4.7b Adding text (G13, `new_text.py`) — core done, tool planned
 - **Page content, not an annotation:** new text is written into the page, so every
   reader shows and prints it and it can be searched and copied. (A FreeText annotation
   would be the alternative; annotation authoring is a non-goal.)
-- **Its own form,** like a shape (§4.7a): a placed form (`/PDFEditorPlaced`) on top of the
-  page, its content in displayed coordinates and its `/Matrix` the inverse of the page
-  transform, so rotated and cropped pages need nothing special. Its info records that it
-  is added text, with the box width (none for a single line) and the alignment.
+- **Its own form,** as pasted content: a placed form (`/PDFEditorPlaced`) on top of the
+  page with its own font resources, its content in PDF page coordinates (identity
+  `/Matrix`; `at` and the layout are in displayed coordinates, so rotated and cropped
+  pages need nothing special). Its info records the lines' boxes (so a move transforms
+  this form rather than making another) and `"text": {"width", "align"}` (width None for
+  lines as typed).
+- **Placing:** `at` is the text's top-left corner. Ascenders differ between fonts, so
+  the text is written with its first baseline at `at`, then the form's `/Matrix` moves it
+  down by as much as the first line reaches above its baseline: exact for any font.
 - **Afterwards it is ordinary text.** Text in placed forms is already found, edited,
   formatted, moved, copied and deleted (`test_moved_text_can_be_edited_and_deleted`,
   `test_pasted_objects_can_be_moved_and_edited`), so new text needs nothing of its own
   after it is placed.
 - **Layout:** `paragraph._layout` works from the glyphs already on the page, so new text
-  gets a small layout of its own: each character's font chosen as for an edit (the
-  chosen font, then `fonts.fallback_font` for characters it lacks), widths from the same
-  encoders, greedy word wrapping at the box width, left / centre / right / justified
-  alignment, a line pitch of 1.2 × the size, and the operators written by the same
-  writer as edits (fonts added as page resources, subsets embedded once). Step 1 checks
-  whether that writer can be driven from a made-up `Line`; if not, it gets a thin
-  separate entry point.
+  gets a small layout of its own: each character's `Format` becomes a style through
+  `formatting.Deriver` (the document's own font of that family and face, else the
+  standard or installed one, bold/italic simulated if need be), widths from the same
+  encoders, the text's own lines (`\n`) each wrapped greedily at the box width (a word
+  wider than the box is broken), left / centre / right / justified alignment (justify
+  leaves each paragraph's last line), a line pitch of 1.2 × the largest size on the line.
+  Characters the chosen font lacks fall back per character (`fonts.fallback_fonts`); the
+  rest stay in the chosen font. `plan_text` gives the wrapped lines, fallback fonts and
+  notes without writing (for the editor).
+- **Writer:** the edit writer is driven from a made-up `Line` (`t` along the first
+  baseline, `n` across it for each line), so one write adds each font once: its pieces
+  `_add_fallbacks` (split out of `_write`) and `_content` give the operators; only the
+  form around them is new. Each line is then checked as edits are (`_verify`).
 - **Fonts:** the font menu offers the document's fonts that can draw new text first
   (complete fonts, not subsets, and the standard 14), then the standard 14, then the
   installed fonts (fontconfig, or `windows_fonts` on Windows). The default is the last
@@ -1024,7 +1035,7 @@ Phase 9).
   the width, line end handles with 15° steps, Esc cancelling, the Size dialog on shapes.
   Saved files pass `qpdf --check`; the self-test has a shapes step.
 
-### Phase 11 — Adding text (G13) — planned
+### Phase 11 — Adding text (G13) — in progress
 Add new text to a page: a single line where you click, or a box that wraps where you
 drag, typed in the existing editor with the format bar, written as page content (§4.7b).
 Groundwork that exists:
@@ -1036,11 +1047,15 @@ Groundwork that exists:
 - Text in placed forms can already be edited, formatted, moved, copied and deleted.
 
 Steps, in order (each usable on its own):
-1. **Core (`core/new_text.py`):** `insert_text(session, index, at, text, formats, *,
+1. ✔ **Core (`core/new_text.py`):** `insert_text(session, index, at, text, formats, *,
    width=None, align=LEFT)`: lays out and writes the text in a new placed form, its
    top-left at `at` (displayed page coordinates), wrapping at `width` points if given.
    Works on rotated and cropped pages. Returns the new text objects; undo step "Add text".
-   Empty or all-space text adds nothing.
+   Empty or all-space text adds nothing. Also `plan_text` (the layout without writing).
+   Tests: `tests/test_new_text.py` (23: top-left within 0.5 pt at 0/90/180/270° and on
+   cropped pages, exact read-back and `qpdf --check`, fonts, sizes, colours and
+   underline, fallback per character, wrapping and the four alignments, the form and its
+   info, edit / move / delete afterwards, undo / redo, bad input).
 2. **Tool:** Insert ▸ Text (Ctrl+Shift+T, if still free then; no single-key shortcuts
    are used yet) and a toolbar button, next to the shapes:
    - click: a single line at that point; drag: a box of that width that wraps (its height
