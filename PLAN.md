@@ -1066,10 +1066,16 @@ Steps, in order (each usable on its own):
      line shows fallback fonts, the number of lines and "Ctrl+Enter to add";
    - afterwards the new text is selected and the tool goes back to Select (double-click
      the button to keep it, as for shapes).
-   Text is left-aligned for now: the alignment control comes with step 3.
    Tests: `tests/test_new_text_ui.py` (10).
-3. **Fonts and defaults:** the font menu ordered as in §4.7b; the last-used font, size,
-   colour and alignment remembered (Preferences, like the shape style).
+3. ✔ **Fonts and defaults:** the font menu ordered as in §4.7b, in three groups with
+   separators: the page's fonts that new text can use (`formatting.new_text_families`:
+   not subsets, not Type 3, not our own fallback fonts), the standard Helvetica, Times
+   and Courier not already listed, then the installed fonts. Alignment buttons (left,
+   centre, right, justify) on the format bar of the new-text editor only. The style
+   the last added text ended in, and its alignment, are kept in the settings
+   (`text_style`, JSON, like `shape_style`; broken values fall back to Helvetica 12 pt
+   black, left); cancelled or empty text changes nothing.
+   Tests: 12 more in `tests/test_new_text_ui.py`.
 4. **Paste plain text:** text on the clipboard from another application (no fragment, no
    image) is pasted as new text at the default style, centred on the clicked point or at
    the view's centre. (Optional.)

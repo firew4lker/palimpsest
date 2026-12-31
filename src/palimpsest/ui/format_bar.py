@@ -1,5 +1,6 @@
 """The formatting bar shown above the text editors: font, size, bold, italic, underline,
-strikethrough and colour of the selected text (or of the text typed next).
+strikethrough and colour of the selected text (or of the text typed next), and for new
+text the alignment.
 
 It lives in the page scene (a child of the editor overlay) but ignores the view's zoom
 and rotation, so it keeps its size on screen. Its buttons never take the keyboard
@@ -8,8 +9,8 @@ focus, so the editor keeps its selection while they are used.
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QFont, QIcon, QPixmap
+from PySide6.QtCore import QPointF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QComboBox, QDoubleSpinBox, QFrame, QHBoxLayout, QToolButton, QWidget,
 )
@@ -25,9 +26,13 @@ class FormatBar(QFrame):
     familyChosen = Signal(str)
     sizeChosen = Signal(float)
     colorRequested = Signal()
+    alignChosen = Signal(str)            # "left", "center", "right", "justify"
 
-    def __init__(self, document_families: list[str], installed: list[str],
+    def __init__(self, *groups: list[str], alignment: bool = False,
                  parent: QWidget | None = None) -> None:
+        """``groups``: font families, in groups shown in this order with a separator
+        between them (a family is listed once, in its first group). ``alignment``: show
+        the alignment buttons (new text)."""
         super().__init__(parent)
         self.setObjectName("formatBar")
         self.setStyleSheet("#formatBar { background: #f7f7f7; border: 1px solid #b9b9b9;"
@@ -42,8 +47,10 @@ class FormatBar(QFrame):
         self.family.setMinimumContentsLength(14)
         self.family.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.family.setToolTip("Font (fonts of this page first, then installed fonts)")
-        self._fill_families(document_families, installed)
+        self.family.setToolTip("Font (fonts of this page first, then standard fonts, then "
+                               "installed fonts)" if len(groups) > 2 else
+                               "Font (fonts of this page first, then installed fonts)")
+        self._fill_families(groups)
         self.family.activated.connect(self._on_family)
         layout.addWidget(self.family)
 
@@ -81,16 +88,42 @@ class FormatBar(QFrame):
         self.color.setToolTip("Text colour…")
         self.color.clicked.connect(self.colorRequested)
         layout.addWidget(self.color)
+
+        self.align_buttons: dict[str, QToolButton] = {}
+        if alignment:
+            separator = QFrame()
+            separator.setFrameShape(QFrame.Shape.VLine)
+            separator.setFrameShadow(QFrame.Shadow.Sunken)
+            layout.addWidget(separator)
+            for value, tip in ALIGNMENTS:
+                button = QToolButton()
+                button.setIcon(_align_icon(value))
+                button.setCheckable(True)
+                button.setAutoExclusive(True)
+                button.setAutoRaise(True)
+                button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+                button.setToolTip(tip)
+                button.clicked.connect(lambda _c=False, v=value: self.alignChosen.emit(v))
+                self.align_buttons[value] = button
+                layout.addWidget(button)
         self.adjustSize()
 
-    def _fill_families(self, document: list[str], installed: list[str]) -> None:
-        for name in document:
-            self.family.addItem(name)
-        if document and installed:
-            self.family.insertSeparator(self.family.count())
-        for name in installed:
-            if name not in document:
+    def _fill_families(self, groups) -> None:
+        seen: set[str] = set()
+        for group in groups:
+            names = [n for n in group if n not in seen]
+            if not names:
+                continue
+            if self.family.count():
+                self.family.insertSeparator(self.family.count())
+            for name in names:
                 self.family.addItem(name)
+                seen.add(name)
+
+    def show_alignment(self, value: str) -> None:
+        button = self.align_buttons.get(value)
+        if button is not None:
+            button.setChecked(True)
 
     def _on_family(self, index: int) -> None:
         name = self.family.itemText(index)
@@ -117,6 +150,27 @@ class FormatBar(QFrame):
         finally:
             for w in widgets:
                 w.blockSignals(False)
+
+
+ALIGNMENTS = (("left", "Align left"), ("center", "Centre"), ("right", "Align right"),
+              ("justify", "Justify"))
+
+
+def _align_icon(value: str, size: int = 16) -> QIcon:
+    """Four lines set as ``value`` aligns them."""
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setPen(QPen(QColor("#303030"), 1.5))
+    full, short = size - 4, round((size - 4) * 0.6)
+    for k in range(4):
+        y = 3.5 + k * (size - 6) / 3
+        width = full if value == "justify" or k % 2 == 0 else short
+        x = {"left": 2, "center": (size - width) / 2, "right": size - 2 - width,
+             "justify": 2}[value]
+        painter.drawLine(QPointF(x, y), QPointF(x + width, y))
+    painter.end()
+    return QIcon(pixmap)
 
 
 def _swatch(rgb: int) -> QIcon:

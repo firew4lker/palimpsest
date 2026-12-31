@@ -81,6 +81,27 @@ def document_families(session: DocumentSession, index: int) -> list[str]:
     return sorted(names, key=str.lower)
 
 
+NEW_TEXT_STANDARD = ["Helvetica", "Times", "Courier"]   # standard 14 families for text
+
+
+def new_text_families(session: DocumentSession, index: int) -> list[str]:
+    """Families of the fonts on page ``index`` that new text can be written in: complete
+    fonts (not subsets, which lack most glyphs), not Type 3, not our own fallback
+    fonts (subsets too). For the font list of new text: these come first, then the
+    standard fonts (``NEW_TEXT_STANDARD``), then the installed ones."""
+    doc = session.doc
+    names = []
+    for xref, _ext, ftype, base, *_rest in doc[index].get_fonts(full=True):
+        if ftype == "Type3" or not base or fonts.is_subset(base):
+            continue
+        if doc.xref_get_key(xref, fonts.STAND_IN_KEY)[0] != "null":
+            continue
+        family = fonts.family_of(fonts.clean_name(base))
+        if family not in names:
+            names.append(family)
+    return sorted(names, key=str.lower)
+
+
 class Deriver:
     """Makes (once) the style variants for formatted characters of one line."""
 

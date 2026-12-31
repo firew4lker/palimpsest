@@ -266,10 +266,10 @@ class _Formatting:
 
     # ---------------------------------------------------------------- the bar
 
-    def _make_bar(self, families) -> None:
+    def _make_bar(self, families, alignment: bool = False) -> None:
         if families is None:
             return
-        self.bar = FormatBar(*families)
+        self.bar = FormatBar(*families, alignment=alignment)
         self._bar_proxy = QGraphicsProxyWidget(self)  # type: ignore[arg-type]
         self._bar_proxy.setWidget(self.bar)
         self._bar_proxy.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
@@ -829,7 +829,8 @@ class NewTextOverlay(_Formatting, QGraphicsObject):
     """An empty editor for new text (G13), its top-left at a displayed point of the page:
     as wide as its longest line, or wrapping at ``width`` points. The line pitch is
     1.2 × the largest size on each line, as the text will be written. Enter starts a new
-    line; Ctrl+Enter or a click elsewhere adds the text; Escape cancels."""
+    line; Ctrl+Enter or a click elsewhere adds the text; Escape cancels. ``align``
+    ("left", "center", "right", "justify") is chosen on the format bar."""
 
     committed = Signal(str)
     cancelled = Signal()
@@ -837,7 +838,7 @@ class NewTextOverlay(_Formatting, QGraphicsObject):
     show_info = True
 
     def __init__(self, at: tuple[float, float], width: float | None, fmt: Format,
-                 parent: QGraphicsItem, families=None) -> None:
+                 parent: QGraphicsItem, families=None, align: str = "left") -> None:
         QGraphicsObject.__init__(self, parent)
         from palimpsest.core.new_text import LINE_PITCH
         self._pitch_factor = LINE_PITCH
@@ -845,6 +846,7 @@ class NewTextOverlay(_Formatting, QGraphicsObject):
         self.setZValue(20)
         self.setPos(*at)
         self.width = width
+        self.align = align
         self.editor = _ParagraphEdit()
         self.editor.setAcceptRichText(False)
         self.editor.setFrameShape(QTextEdit.Shape.NoFrame)
@@ -882,7 +884,11 @@ class NewTextOverlay(_Formatting, QGraphicsObject):
         self.info_proxy = QGraphicsProxyWidget(self)
         self.info_proxy.setWidget(self.info)
         self.info.setVisible(False)
-        self._make_bar(families)
+        self._make_bar(families, alignment=True)
+        if self.bar is not None:
+            self.bar.alignChosen.connect(lambda value: (self.set_align(value), self.focus()))
+            self.bar.show_alignment(align)
+        self.set_align(align)
         self._place_info()
 
         self.editor.textChanged.connect(self._on_text_changed)
@@ -897,6 +903,26 @@ class NewTextOverlay(_Formatting, QGraphicsObject):
 
     def paint(self, painter, option, widget=None) -> None:
         pass
+
+    ALIGN_FLAGS = {"left": Qt.AlignmentFlag.AlignLeft, "center": Qt.AlignmentFlag.AlignHCenter,
+                   "right": Qt.AlignmentFlag.AlignRight,
+                   "justify": Qt.AlignmentFlag.AlignJustify}
+
+    def set_align(self, value: str) -> None:
+        """Align every line of the editor (and the lines typed later) as ``value``."""
+        self.align = value if value in self.ALIGN_FLAGS else "left"
+        document = self.editor.document()
+        document.blockSignals(True)
+        cursor = QTextCursor(document)
+        cursor.select(QTextCursor.SelectionType.Document)
+        fmt = QTextBlockFormat()
+        fmt.setAlignment(self.ALIGN_FLAGS[self.align])
+        cursor.mergeBlockFormat(fmt)
+        document.blockSignals(False)
+        if self.bar is not None:
+            self.bar.show_alignment(self.align)
+        self._fit()
+        self.textChanged.emit(self.text)
 
     def _line_pitches(self) -> None:
         """Each block's line height: 1.2 × its largest size (or the size typed next)."""
@@ -961,11 +987,6 @@ class NewTextOverlay(_Formatting, QGraphicsObject):
         for fmt in self.formats:
             out.append(fmt or (out[-1] if out else self._fallback))
         return out
-
-    def last_format(self) -> Format:
-        """The format at the end of the text (for the next new text)."""
-        formats = [f for f in self.formats if f is not None]
-        return formats[-1] if formats else self.format_at_cursor()
 
     def focus(self) -> None:
         self.proxy.setFocus(Qt.FocusReason.OtherFocusReason)

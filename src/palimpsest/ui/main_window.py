@@ -43,6 +43,41 @@ from palimpsest.ui.notice import NoticeBar
 from palimpsest.ui.thumbnails import ThumbnailPanel
 
 
+DEFAULT_TEXT_FORMAT = Format(family="Helvetica", size=12.0)
+
+
+def text_style_from_json(raw: str) -> tuple[Format, Align]:
+    """The format and alignment saved by ``text_style_json`` (defaults for anything
+    missing or broken: Helvetica 12 pt black, left)."""
+    try:
+        data = json.loads(raw) if raw else {}
+    except ValueError:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    d = DEFAULT_TEXT_FORMAT
+    try:
+        family = str(data.get("family") or d.family)
+        size = min(999.0, max(1.0, float(data.get("size", d.size))))
+        color = int(data.get("color", d.color)) & 0xFFFFFF
+        fmt = Format(family=family, size=size, color=color,
+                     **{k: bool(data.get(k, False))
+                        for k in ("bold", "italic", "underline", "strike")})
+    except (TypeError, ValueError):
+        fmt = d
+    try:
+        align = Align(data.get("align", "left"))
+    except ValueError:
+        align = Align.LEFT
+    return fmt, align
+
+
+def text_style_json(fmt: Format, align: Align) -> str:
+    return json.dumps({"family": fmt.family, "size": fmt.size, "color": fmt.color,
+                       "bold": fmt.bold, "italic": fmt.italic, "underline": fmt.underline,
+                       "strike": fmt.strike, "align": align.value})
+
+
 @dataclass
 class NewText:
     """Where the editor for new text was opened (what ``_editing`` holds for it)."""
@@ -283,7 +318,9 @@ class MainWindow(QMainWindow):
         (self.select_tool_action, self.text_tool_action, self.line_tool_action,
          self.arrow_tool_action, self.rect_tool_action, self.rounded_tool_action,
          self.ellipse_tool_action) = self.tool_actions.values()
-        self._text_format = Format(family="Helvetica", size=12.0)   # for the next new text
+        # The style of the next new text: the last one used (kept in the settings).
+        self._text_format, self._text_align = text_style_from_json(
+            str(self._settings.value("text_style", "")))
         self.shape_style_action = self._local_action(
             self.page_view, "Shape St&yle…", self.shape_style_dialog, None)
         # Objects: size, opacity, stacking order.
@@ -944,6 +981,7 @@ class MainWindow(QMainWindow):
             return
         obj, target = self._editing
         if isinstance(target, NewText):
+            target.align = Align(overlay.align)
             try:
                 overlay.show_plan(new_text.plan_text(
                     self._session, target.page, overlay.text, overlay.text_formats,
@@ -1030,11 +1068,13 @@ class MainWindow(QMainWindow):
         keep = self._sticky_tool and self.page_view.tool == "text"
         self.set_tool("")
         self._keep_text_tool = keep
-        overlay = self.page_view.start_new_text(index, at, width, self._text_format)
+        overlay = self.page_view.start_new_text(index, at, width, self._text_format,
+                                                self._text_align.value)
         overlay.committed.connect(lambda _text: QTimer.singleShot(0, self.commit_text_edit))
         overlay.cancelled.connect(lambda: QTimer.singleShot(0, self.cancel_text_edit))
         overlay.textChanged.connect(lambda _text: self._plan_timer.start())
-        self._editing = (None, NewText(index, (float(at[0]), float(at[1])), width))
+        self._editing = (None, NewText(index, (float(at[0]), float(at[1])), width,
+                                       self._text_align))
         self._update_ui()
         self.statusBar().showMessage(
             "Adding text — Ctrl+Enter or click elsewhere to add, Enter for a new line, "
@@ -1045,7 +1085,7 @@ class MainWindow(QMainWindow):
         text = overlay.text if overlay is not None else ""
         formats = overlay.text_formats if overlay is not None else None
         if overlay is not None:
-            self._text_format = overlay.last_format()
+            target.align = Align(overlay.align)
         self._editing = None
         self._plan_timer.stop()
         self.page_view.finish_text_edit()
@@ -1072,6 +1112,11 @@ class MainWindow(QMainWindow):
             self._update_ui()
             raise
         QApplication.restoreOverrideCursor()
+        # The next new text starts as this one ended.
+        self._text_format = formats[-1] if formats else self._text_format
+        self._text_align = target.align
+        self._settings.setValue("text_style",
+                                text_style_json(self._text_format, self._text_align))
         self._after_edit(None)
         self.page_view.set_selection(added)
         message = "Text added"

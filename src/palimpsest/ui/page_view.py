@@ -971,13 +971,14 @@ class PageView(QGraphicsView):
         overlay.focus()
         return overlay
 
-    def start_new_text(self, index: int, at, width: float | None, fmt) -> NewTextOverlay:
+    def start_new_text(self, index: int, at, width: float | None, fmt,
+                       align: str = "left") -> NewTextOverlay:
         """An empty editor for new text on page ``index``, its top-left at ``at``
         (displayed points), wrapping at ``width`` points if given."""
         self.finish_text_edit()
         self._set_hover(None)
         overlay = NewTextOverlay(tuple(at), width, fmt, self._items[index],
-                                 self._families(index))
+                                 self._new_text_families(index), align)
         overlay.show_info = self.show_edit_info
         overlay.editor.format_actions = self.format_actions
         self._text_overlay = overlay
@@ -995,6 +996,14 @@ class PageView(QGraphicsView):
         from palimpsest.core import fonts, formatting
         return (formatting.document_families(self._session, index),
                 list(fonts.installed_families()))
+
+    def _new_text_families(self, index: int):
+        """(usable fonts of the page, standard fonts, installed fonts) for new text."""
+        if not self.show_format_bar:
+            return None
+        from palimpsest.core import fonts, formatting
+        return (formatting.new_text_families(self._session, index),
+                formatting.NEW_TEXT_STANDARD, list(fonts.installed_families()))
 
     def finish_text_edit(self) -> None:
         """Remove the editor (the caller has taken its text)."""

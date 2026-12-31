@@ -216,3 +216,95 @@ def test_undo_removes_the_added_text(open_win, qapp):
     win.undo_action.trigger()
     settle(qapp)
     assert texts(win) == before
+
+
+# ------------------------------------------------------- step 3: fonts, defaults
+
+def family_groups(bar):
+    """The font list's groups, as the separators divide it."""
+    groups, current = [], []
+    box = bar.family
+    for i in range(box.count()):
+        if box.itemData(i, Qt.ItemDataRole.AccessibleDescriptionRole) == "separator":
+            groups.append(current)
+            current = []
+        else:
+            current.append(box.itemText(i))
+    return groups + [current]
+
+
+def test_the_font_list_for_new_text(open_win):
+    win = open_win()                                   # Helvetica(-Bold), Times-Roman
+    win.text_tool_action.trigger()
+    click(win, 100, 500)
+    page, standard, installed = family_groups(editor(win).bar)
+    assert page == ["Helvetica", "Times"]
+    assert standard == ["Courier"]                     # the others came with the page
+    assert installed and not set(installed) & {"Helvetica", "Times", "Courier"}
+
+
+def test_subset_fonts_are_not_offered_first(open_win):
+    win = open_win("subset_font")                      # DejaVu Sans, subsetted
+    win.text_tool_action.trigger()
+    click(win, 100, 500)
+    groups = family_groups(editor(win).bar)
+    assert groups[0] == ["Helvetica", "Times", "Courier"]   # no page fonts to offer
+    assert "DejaVu Sans" in groups[1]                  # but installed, it is there
+
+
+@pytest.mark.parametrize("align", ["center", "right", "justify"])
+def test_alignment_from_the_format_bar(open_win, qapp, align):
+    win = open_win()
+    win.text_tool_action.trigger()
+    drag(win, (100, 500), (300, 520))
+    overlay = editor(win)
+    overlay.bar.align_buttons[align].click()
+    assert overlay.align == align
+    type_text(win, "One two three four five six seven eight nine ten eleven")
+    add(win, qapp)
+    first = win.page_view.selection[0].display_bbox
+    if align == "center":
+        assert (first[0] + first[2]) / 2 == pytest.approx(200, abs=1)
+    else:
+        assert first[2] == pytest.approx(300, abs=1)
+    assert win._text_align.value == align
+
+
+def test_the_last_style_is_remembered(open_win, qapp, settings):
+    from palimpsest.ui.main_window import MainWindow
+    win = open_win()
+    win.text_tool_action.trigger()
+    click(win, 100, 500)
+    overlay = editor(win)
+    overlay.apply(family="Times", size=18.0, color=0x2255AA, italic=True)
+    overlay.bar.align_buttons["right"].click()
+    type_text(win, "Styled")
+    add(win, qapp)
+    other = MainWindow(settings)                       # as after a restart
+    try:
+        assert other._text_format == Format(family="Times", italic=True, size=18.0,
+                                             color=0x2255AA)
+        assert other._text_align.value == "right"
+    finally:
+        other.close()
+
+
+def test_cancelled_text_changes_no_style(open_win, qapp):
+    win = open_win()
+    before = (win._text_format, win._text_align)
+    win.text_tool_action.trigger()
+    click(win, 100, 500)
+    editor(win).apply(size=30.0)
+    editor(win).bar.align_buttons["center"].click()
+    type_text(win, "No")
+    QTest.keyClick(editor(win).editor, Qt.Key.Key_Escape)
+    process_until(qapp, lambda: win.page_view.text_overlay is None)
+    assert (win._text_format, win._text_align) == before
+
+
+@pytest.mark.parametrize("raw", ["", "junk", "[1, 2]", '{"size": "big"}',
+                                 '{"align": "diagonal"}'])
+def test_broken_saved_styles_fall_back_to_the_defaults(raw):
+    from palimpsest.ui.main_window import DEFAULT_TEXT_FORMAT, text_style_from_json
+    fmt, align = text_style_from_json(raw)
+    assert fmt == DEFAULT_TEXT_FORMAT and align.value == "left"
