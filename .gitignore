@@ -12,6 +12,3 @@ tests/fixtures/generated/
 
 # Personal real-world PDFs for manual testing
 corpus/
-
-# Proprietary Master PDF Editor 4 binaries (UX reference only, never committed)
-master-pdf-editor-4/

@@ -173,9 +173,10 @@ PDF Editor/                     # the repository folder
     └── test_*.py
 ```
 
-> The existing `master-pdf-editor-4/` folder is a proprietary binary distribution. It's
-> used only as a **UX reference**. None of its files (fonts, stamps, templates,
-> translations) go into this project, and it will be excluded from git (`.gitignore`).
+> A copy of the proprietary Master PDF Editor 4 (`master-pdf-editor-4/`) served only as a
+> **UX reference** during development. None of its files (fonts, stamps, templates,
+> translations) went into this project or into git, and the copy was deleted on
+> 31 December 2026.
 
 ## 4. Key technical approaches
 
